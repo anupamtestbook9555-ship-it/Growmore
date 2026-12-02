@@ -59,6 +59,7 @@ import {
   subscribeQuotations,
   subscribeSupportRequests,
   SupportRequestRecord,
+  updatePublicQuotationRequest,
 } from '../lib/firestoreRepo';
 import {
   buildOnboardingEmailHtml,
@@ -73,6 +74,7 @@ import {
   LEAD_STATUSES,
   LeadStatus,
   PROJECT_STAGES,
+  safeReadJsonResponse,
 } from '../lib/domain';
 import {
   CalendarEventItem,
@@ -106,6 +108,7 @@ interface AdminLead {
   service: string;
   summary: string;
   objectives: string;
+  estimatedCost?: string;
   budgetRange: string;
   timeline: string;
   contactName: string;
@@ -113,7 +116,7 @@ interface AdminLead {
   contactPhone: string;
   companyName: string;
   source: string;
-  status: LeadStatus;
+  status: string;
   assignedTo: string;
   internalNotes: string;
   lostReason: string;
@@ -121,6 +124,30 @@ interface AdminLead {
   aiSummary?: string;
   createdAt: string;
   updatedAt: string;
+  storageOrigin: 'firestore_quotation' | 'server_lead';
+}
+
+const QUOTATION_STATUS_OPTIONS = [
+  'new',
+  'New',
+  'Under Review',
+  'Contacted',
+  'Proposal Sent',
+  'Negotiation',
+  'Converted',
+  'Lost',
+] as const;
+
+function toIsoStringSafe(raw: any): string {
+  if (!raw) return new Date().toISOString();
+  if (typeof raw === 'string') return raw;
+  if (typeof raw?.toDate === 'function') {
+    return raw.toDate().toISOString();
+  }
+  if (typeof raw?.seconds === 'number') {
+    return new Date(raw.seconds * 1000).toISOString();
+  }
+  return new Date().toISOString();
 }
 
 interface TriageResult {
@@ -187,8 +214,9 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     copiedHtml: boolean;
   } | null>(null);
 
-  // Leads state (from Express server API)
-  const [leads, setLeads] = useState<AdminLead[]>([]);
+  // Leads & Visitor Quotations state (Firestore quotations primary + optional Express server leads)
+  const [serverLeads, setServerLeads] = useState<AdminLead[]>([]);
+  const [firestoreLeadQuotes, setFirestoreLeadQuotes] = useState<AdminLead[]>([]);
   const [leadsLoading, setLeadsLoading] = useState(false);
   const [leadFilter, setLeadFilter] = useState<string>('ALL');
   const [leadSearch, setLeadSearch] = useState('');
@@ -305,18 +333,22 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       const res = await fetch('/api/admin/leads', {
         headers: { Authorization: `Bearer ${token}` },
       });
+      const { isJson, data } = await safeReadJsonResponse<{ leads?: any[]; error?: string }>(res);
+      if (!isJson) {
+        // Static SPA deploy (e.g. Vercel without Express backend) — Firestore quotations are primary
+        setServerLeads([]);
+        return;
+      }
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Could not load leads.');
+        throw new Error(data?.error || 'Could not load leads.');
       }
-      const data = await res.json();
-      const loaded: AdminLead[] = data.leads || [];
-      setLeads(loaded);
-      if (!selectedLeadId && loaded.length > 0) {
-        setSelectedLeadId(loaded[0].id);
-      }
+      const loaded: AdminLead[] = (data?.leads || []).map((l: any) => ({
+        ...l,
+        storageOrigin: 'server_lead' as const,
+      }));
+      setServerLeads(loaded);
     } catch (err: any) {
-      setBanner({ type: 'err', text: err?.message || 'Failed to load leads pipeline.' });
+      console.warn('Optional server leads fetch skipped:', err?.message || err);
     } finally {
       setLeadsLoading(false);
     }
@@ -358,7 +390,42 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       subscribeQuotations(
         true,
         sessionUser.uid,
-        setQuotations,
+        (docs) => {
+          const visitorQuotes: AdminLead[] = [];
+          const commercial: QuotationRecord[] = [];
+          for (const q of docs) {
+            if (q.referenceNumber || q.contactName || q.source === 'public_quotation' || q.source === 'contact_form' || q.source === 'growmore_assistant') {
+              visitorQuotes.push({
+                id: q.id,
+                referenceNumber: q.referenceNumber || q.id.slice(0, 12).toUpperCase(),
+                division: q.division || 'General',
+                service: q.service || 'Project Inquiry',
+                summary: q.summary || '',
+                objectives: q.objectives || '',
+                estimatedCost: q.estimatedCost || q.budgetRange || '',
+                budgetRange: q.budgetRange || q.estimatedCost || 'Custom Scope',
+                timeline: q.timeline || 'Flexible / Undecided',
+                contactName: q.contactName || 'Website Visitor',
+                contactEmail: q.contactEmail || '',
+                contactPhone: q.contactPhone || '',
+                companyName: q.companyName || '',
+                source: q.source || 'public_quotation',
+                status: q.status || 'new',
+                assignedTo: q.assignedTo || '',
+                internalNotes: q.internalNotes || '',
+                lostReason: '',
+                followUpDate: '',
+                createdAt: toIsoStringSafe(q.createdAt),
+                updatedAt: toIsoStringSafe(q.updatedAt),
+                storageOrigin: 'firestore_quotation',
+              });
+            } else {
+              commercial.push(q);
+            }
+          }
+          setFirestoreLeadQuotes(visitorQuotes);
+          setQuotations(commercial);
+        },
         handleSyncWarn('quotations')
       )
     );
@@ -465,6 +532,27 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     };
   }, [authorized, sessionUser?.uid, selectedProjectId]);
 
+  const leads = useMemo(() => {
+    const byRef = new Map<string, AdminLead>();
+    for (const q of firestoreLeadQuotes) {
+      byRef.set(q.referenceNumber || q.id, q);
+    }
+    for (const s of serverLeads) {
+      if (!byRef.has(s.referenceNumber || s.id)) {
+        byRef.set(s.referenceNumber || s.id, s);
+      }
+    }
+    return Array.from(byRef.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [firestoreLeadQuotes, serverLeads]);
+
+  useEffect(() => {
+    if (!selectedLeadId && leads.length > 0) {
+      setSelectedLeadId(leads[0].id);
+    }
+  }, [leads, selectedLeadId]);
+
   const activeProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) || null,
     [projects, selectedProjectId]
@@ -477,14 +565,17 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
 
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
-      const matchesStatus = leadFilter === 'ALL' || lead.status === leadFilter;
+      const matchesStatus =
+        leadFilter === 'ALL' ||
+        lead.status.toLowerCase() === leadFilter.toLowerCase();
       const term = leadSearch.trim().toLowerCase();
       const matchesSearch =
         !term ||
         lead.referenceNumber.toLowerCase().includes(term) ||
         lead.contactName.toLowerCase().includes(term) ||
         lead.companyName.toLowerCase().includes(term) ||
-        lead.division.toLowerCase().includes(term);
+        lead.division.toLowerCase().includes(term) ||
+        lead.service.toLowerCase().includes(term);
       return matchesStatus && matchesSearch;
     });
   }, [leads, leadFilter, leadSearch]);
@@ -558,9 +649,32 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     );
   }
 
-  // Lead Operations
+  // Lead & Quotation Operations
   const handleUpdateLead = async (leadId: string, patch: Partial<AdminLead>) => {
+    const targetLead = leads.find((l) => l.id === leadId);
     try {
+      if (!targetLead || targetLead.storageOrigin === 'firestore_quotation') {
+        await updatePublicQuotationRequest(leadId, {
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.assignedTo !== undefined ? { assignedTo: patch.assignedTo } : {}),
+          ...(patch.internalNotes !== undefined ? { internalNotes: patch.internalNotes } : {}),
+        });
+        setBanner({
+          type: 'ok',
+          text: `Updated quotation ${targetLead?.referenceNumber || leadId}.`,
+        });
+        await recordAuditLog({
+          actorUid: sessionUser.uid,
+          actorEmail: sessionUser.email,
+          action: 'UPDATE_QUOTATION_REQUEST',
+          entity: 'quotation',
+          entityId: leadId,
+          outcome: 'success',
+          details: `Updated status=${patch.status || targetLead?.status || 'updated'}`,
+        });
+        return;
+      }
+
       const token = await getIdToken();
       if (!token) return;
       const res = await fetch(`/api/admin/leads/${leadId}`, {
@@ -571,9 +685,13 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         },
         body: JSON.stringify(patch),
       });
-      if (!res.ok) throw new Error('Failed to update lead.');
-      const data = await res.json();
-      setLeads((prev) => prev.map((l) => (l.id === leadId ? data.lead : l)));
+      const { isJson, data } = await safeReadJsonResponse<{ lead?: any; error?: string }>(res);
+      if (!isJson || !res.ok || !data?.lead) {
+        throw new Error(data?.error || 'Failed to update lead.');
+      }
+      setServerLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? { ...data.lead, storageOrigin: 'server_lead' } : l))
+      );
       setBanner({ type: 'ok', text: `Updated lead ${data.lead.referenceNumber}.` });
       await recordAuditLog({
         actorUid: sessionUser.uid,
@@ -608,9 +726,11 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           timeline: lead.timeline,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'AI triage failed.');
-      setTriageByLead((prev) => ({ ...prev, [lead.id]: data.triage }));
+      const { isJson, data } = await safeReadJsonResponse<{ triage?: TriageResult; error?: string }>(res);
+      if (!isJson || !res.ok || !data?.triage) {
+        throw new Error(data?.error || 'AI triage endpoint is unavailable on static hosting.');
+      }
+      setTriageByLead((prev) => ({ ...prev, [lead.id]: data.triage as TriageResult }));
       setBanner({ type: 'ok', text: `AI triage completed for ${lead.referenceNumber}.` });
     } catch (err: any) {
       setBanner({ type: 'err', text: err?.message || 'Unable to run AI triage.' });
@@ -799,9 +919,13 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
             text: plainText,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Email dispatch failed.');
-        const viaSmtp = data.result?.mode === 'smtp';
+        const { isJson, data } = await safeReadJsonResponse<{ error?: string; result?: { mode?: string; reason?: string } }>(res);
+        if (!isJson || !res.ok) {
+          throw new Error(
+            data?.error || 'Direct server SMTP is unavailable on static hosting — use Gmail Send, WhatsApp, Copy HTML, or Mail App below.'
+          );
+        }
+        const viaSmtp = data?.result?.mode === 'smtp';
         setConvertedNotice((prev) =>
           prev
             ? {
@@ -809,7 +933,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                 emailSending: false,
                 emailResultText: viaSmtp
                   ? `Branded onboarding email sent to ${convertedNotice.clientEmail}.`
-                  : `Email payload logged & ready (${data.result?.reason || 'SMTP not configured'}). Use Gmail Send, Copy HTML, or Mail App below.`,
+                  : `Email payload logged & ready (${data?.result?.reason || 'SMTP not configured'}). Use Gmail Send, Copy HTML, or Mail App below.`,
               }
             : prev
         );
@@ -975,11 +1099,14 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           context: { brief: aiProposalBrief.trim() },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not generate scope draft.');
+      const { isJson, data } = await safeReadJsonResponse<{ draft?: string; error?: string }>(res);
+      if (!isJson || !res.ok || !data?.draft) {
+        throw new Error(data?.error || 'AI scope draft endpoint is unavailable on static hosting.');
+      }
+      const draftText = data.draft;
       setQuoteForm((prev) => ({
         ...prev,
-        terms: data.draft.slice(0, 1900),
+        terms: draftText.slice(0, 1900),
       }));
       setBanner({ type: 'ok', text: 'AI scope & estimate draft inserted into Terms / Scope Breakdown.' });
     } catch (err: any) {
@@ -1036,17 +1163,19 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const handleConvertQuoteToInvoice = async (quote: QuotationRecord) => {
     const id = cleanDocId('inv');
     const invoiceNumber = `INV-2026-${Math.floor(100 + Math.random() * 899)}`;
+    const subtotalVal = Number(quote.subtotal ?? 0);
+    const totalVal = Number(quote.totalAmount ?? subtotalVal);
     try {
       await setDoc(doc(db, 'invoices', id), {
-        clientId: quote.clientId,
+        clientId: quote.clientId || sessionUser.uid,
         projectId: quote.projectId || '',
         invoiceNumber,
-        title: quote.title,
+        title: quote.title || quote.service || 'Project Quotation Invoice',
         currency: quote.currency || 'INR',
-        subtotal: quote.subtotal,
+        subtotal: subtotalVal,
         taxRatePercent: quote.taxRatePercent ?? 18,
         taxAmount: quote.taxAmount ?? 0,
-        totalAmount: quote.totalAmount,
+        totalAmount: totalVal,
         paidAmount: 0,
         gstin: '29AABCG1234K1Z5',
         status: 'Issued',
@@ -1055,7 +1184,10 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      setBanner({ type: 'ok', text: `Issued invoice ${invoiceNumber} from ${quote.quoteNumber}.` });
+      setBanner({
+        type: 'ok',
+        text: `Issued invoice ${invoiceNumber} from ${quote.quoteNumber || quote.referenceNumber || quote.id}.`,
+      });
     } catch (err: any) {
       setBanner({ type: 'err', text: err?.message || 'Failed to convert quotation to invoice.' });
     }
@@ -1150,34 +1282,36 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const handleDeleteLead = async (lead: AdminLead) => {
     setDeletingKey(true);
     try {
-      const token = await getIdToken();
-      if (!token) return;
-      const res = await fetch(`/api/admin/leads/${lead.id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to delete lead.');
-      }
-      setLeads((prev) => {
-        const next = prev.filter((l) => l.id !== lead.id);
-        if (selectedLeadId === lead.id) {
-          setSelectedLeadId(next[0]?.id || null);
+      if (lead.storageOrigin === 'firestore_quotation') {
+        await deleteCatalogDocument('quotations', lead.id);
+      } else {
+        const token = await getIdToken();
+        if (!token) return;
+        const res = await fetch(`/api/admin/leads/${lead.id}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const { isJson, data } = await safeReadJsonResponse<{ error?: string }>(res);
+        if (!isJson || !res.ok) {
+          throw new Error(data?.error || 'Failed to delete lead.');
         }
-        return next;
-      });
+        setServerLeads((prev) => prev.filter((l) => l.id !== lead.id));
+      }
+      if (selectedLeadId === lead.id) {
+        const remaining = leads.filter((l) => l.id !== lead.id);
+        setSelectedLeadId(remaining[0]?.id || null);
+      }
       await recordAuditLog({
         actorUid: sessionUser.uid,
         actorEmail: sessionUser.email,
-        action: 'DELETE_LEAD',
-        entity: 'lead',
+        action: 'DELETE_QUOTATION_REQUEST',
+        entity: lead.storageOrigin === 'firestore_quotation' ? 'quotation' : 'lead',
         entityId: lead.id,
         outcome: 'success',
         details: `Deleted inquiry ${lead.referenceNumber} (${lead.contactName})`,
       });
       setConfirmDeleteKey(null);
-      setBanner({ type: 'ok', text: `Deleted lead ${lead.referenceNumber}.` });
+      setBanner({ type: 'ok', text: `Deleted inquiry ${lead.referenceNumber}.` });
     } catch (err: any) {
       setBanner({ type: 'err', text: err?.message || 'Could not delete lead.' });
     } finally {
@@ -1237,10 +1371,10 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         entity: 'quotation',
         entityId: q.id,
         outcome: 'success',
-        details: `Deleted quotation ${q.quoteNumber}`,
+        details: `Deleted quotation ${q.quoteNumber || q.referenceNumber || q.id}`,
       });
       setConfirmDeleteKey(null);
-      setBanner({ type: 'ok', text: `Deleted quotation ${q.quoteNumber}.` });
+      setBanner({ type: 'ok', text: `Deleted quotation ${q.quoteNumber || q.referenceNumber || q.id}.` });
     } catch (err: any) {
       setBanner({ type: 'err', text: err?.message || 'Could not delete quotation.' });
     } finally {
@@ -1386,8 +1520,10 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           context: { from: mail.from, subject: mail.subject, snippet: mail.snippet },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not draft email.');
+      const { isJson, data } = await safeReadJsonResponse<{ draft?: string; error?: string }>(res);
+      if (!isJson || !res.ok || !data?.draft) {
+        throw new Error(data?.error || 'AI email draft endpoint is unavailable on static hosting.');
+      }
       const addrMatch = mail.from.match(/<([^>]+)>/);
       setEmailDraft({
         to: addrMatch ? addrMatch[1] : mail.from,
@@ -1485,7 +1621,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const navItems: Array<{ id: AdminSection; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'catalog', label: 'Services & Catalog', icon: <Layers className="w-4 h-4" /> },
-    { id: 'leads', label: 'Leads Pipeline', icon: <Inbox className="w-4 h-4" /> },
+    { id: 'leads', label: 'Quotations & Leads', icon: <Inbox className="w-4 h-4" /> },
     { id: 'projects', label: 'Projects & Milestones', icon: <FolderKanban className="w-4 h-4" /> },
     { id: 'commercial', label: 'Quotes & Invoices', icon: <FileText className="w-4 h-4" /> },
     { id: 'support', label: 'Support Requests', icon: <HelpCircle className="w-4 h-4" /> },
@@ -1756,7 +1892,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               <div className="grid lg:grid-cols-2 gap-6">
                 <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#20252B] p-6 space-y-4">
                   <div className="flex items-center justify-between">
-                    <h2 className="font-display text-base font-bold">Recent Leads</h2>
+                    <h2 className="font-display text-base font-bold">Recent Quotations & Leads</h2>
                     <button
                       type="button"
                       onClick={() => setSection('leads')}
@@ -1773,7 +1909,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                             {lead.contactName} · {lead.companyName || lead.division}
                           </p>
                           <p className="text-xs text-[#777F89] font-mono">
-                            {lead.referenceNumber} · {lead.budgetRange}
+                            {lead.referenceNumber} · {lead.estimatedCost || lead.budgetRange}
                           </p>
                         </div>
                         <span className="text-xs font-semibold text-[#4B5563] dark:text-neutral-300 shrink-0">
@@ -1781,6 +1917,11 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                         </span>
                       </div>
                     ))}
+                    {leads.length === 0 && (
+                      <p className="py-4 text-xs text-[#777F89]">
+                        No public quotation requests submitted yet.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1825,12 +1966,14 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
             />
           )}
 
-          {/* LEADS PIPELINE */}
+          {/* QUOTATIONS & LEADS PIPELINE (Firestore `quotations` real-time) */}
           {section === 'leads' && (
             <div className="grid lg:grid-cols-12 gap-6">
               <div className="lg:col-span-5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#20252B] p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-bold">Incoming Inquiries</h2>
+                  <h2 className="font-display text-base font-bold">
+                    Incoming Quotations & Leads ({leads.length})
+                  </h2>
                   <button
                     type="button"
                     onClick={loadServerLeads}
@@ -1847,7 +1990,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     type="search"
                     value={leadSearch}
                     onChange={(e) => setLeadSearch(e.target.value)}
-                    placeholder="Search ref, name..."
+                    placeholder="Search ref, name, service..."
                     className="px-3 py-2 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-[#F8FAFC] dark:bg-[#101214]"
                   />
                   <select
@@ -1856,7 +1999,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     className="px-3 py-2 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-[#F8FAFC] dark:bg-[#101214]"
                   >
                     <option value="ALL">All Statuses</option>
-                    {LEAD_STATUSES.map((st) => (
+                    {QUOTATION_STATUS_OPTIONS.map((st) => (
                       <option key={st} value={st}>
                         {st}
                       </option>
@@ -1882,18 +2025,20 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                           <span className="font-mono font-bold gm-accent-text">
                             {lead.referenceNumber}
                           </span>
-                          <span className="text-[#777F89]">{lead.status}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[11px] font-semibold text-[#4B5563] dark:text-neutral-300">
+                            {lead.status}
+                          </span>
                         </div>
                         <p className="mt-1 text-sm font-semibold truncate">{lead.contactName}</p>
                         <p className="text-xs text-[#777F89] truncate">
-                          {lead.division} · {lead.budgetRange}
+                          {lead.division} · {lead.service} · {lead.estimatedCost || lead.budgetRange}
                         </p>
                       </button>
                     );
                   })}
                   {filteredLeads.length === 0 && (
                     <p className="text-xs text-[#777F89] py-6 text-center">
-                      No matching leads found.
+                      No matching quotation inquiries found yet.
                     </p>
                   )}
                 </div>
@@ -1918,6 +2063,20 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {selectedLead.contactPhone && (
+                          <a
+                            href={formatWhatsAppUrl(
+                              selectedLead.contactPhone,
+                              `Hello ${selectedLead.contactName}, thank you for submitting quotation request ${selectedLead.referenceNumber} for ${selectedLead.service} with ${siteSettings.companyName}.`
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#065F46] hover:bg-[#047857] text-white text-xs font-semibold"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            WhatsApp Client
+                          </a>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleTriageLead(selectedLead)}
@@ -1948,15 +2107,16 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
 
                     <div className="grid sm:grid-cols-2 gap-4 text-xs">
                       <div className="rounded-lg bg-[#F8FAFC] dark:bg-[#101214] p-3">
-                        <span className="text-[#777F89]">Division & Service</span>
+                        <span className="text-[#777F89]">Category & Service</span>
                         <p className="mt-1 font-semibold">
                           {selectedLead.division} · {selectedLead.service}
                         </p>
                       </div>
                       <div className="rounded-lg bg-[#F8FAFC] dark:bg-[#101214] p-3">
-                        <span className="text-[#777F89]">Budget & Timeline</span>
+                        <span className="text-[#777F89]">Estimated Cost & Timeline</span>
                         <p className="mt-1 font-semibold">
-                          {selectedLead.budgetRange} · {selectedLead.timeline}
+                          {selectedLead.estimatedCost || selectedLead.budgetRange} ·{' '}
+                          {selectedLead.timeline}
                         </p>
                       </div>
                     </div>
@@ -1966,6 +2126,11 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                       <p className="text-[#4B5563] dark:text-neutral-200 leading-relaxed">
                         {selectedLead.summary}
                       </p>
+                      {selectedLead.objectives && (
+                        <p className="text-xs text-[#777F89] pt-1">
+                          Objectives: {selectedLead.objectives}
+                        </p>
+                      )}
                       {selectedLead.aiSummary && (
                         <p className="text-xs gm-accent-text pt-1">
                           Auto-Summary: {selectedLead.aiSummary}
@@ -2002,7 +2167,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                           }
                           className="w-full px-3 py-2 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-[#F8FAFC] dark:bg-[#101214]"
                         >
-                          {LEAD_STATUSES.map((st) => (
+                          {QUOTATION_STATUS_OPTIONS.map((st) => (
                             <option key={st} value={st}>
                               {st}
                             </option>
@@ -2012,6 +2177,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                       <div>
                         <label className="block text-xs font-medium mb-1">Owner</label>
                         <input
+                          key={`owner-${selectedLead.id}`}
                           type="text"
                           defaultValue={selectedLead.assignedTo}
                           onBlur={(e) => {
@@ -2040,6 +2206,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                         Internal Notes (Never visible to clients)
                       </label>
                       <textarea
+                        key={`notes-${selectedLead.id}`}
                         rows={3}
                         defaultValue={selectedLead.internalNotes}
                         onBlur={(e) => {
@@ -2054,7 +2221,9 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     </div>
                   </>
                 ) : (
-                  <p className="text-sm text-[#777F89]">Select a lead to view details.</p>
+                  <p className="text-sm text-[#777F89]">
+                    Select a quotation inquiry from the left list to view client details, reply on WhatsApp, or update pipeline status.
+                  </p>
                 )}
               </div>
             </div>
@@ -2602,7 +2771,50 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                   </button>
 
                   <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
-                    <h3 className="text-xs font-bold text-[#777F89]">Recent Quotations</h3>
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-[#777F89]">
+                        Website Quotation Requests ({firestoreLeadQuotes.length})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setSection('leads')}
+                        className="text-[11px] font-semibold text-[#3B82F6] hover:underline"
+                      >
+                        Manage All
+                      </button>
+                    </div>
+                    {firestoreLeadQuotes.slice(0, 4).map((lq) => (
+                      <div
+                        key={lq.id}
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-lg bg-[#F8FAFC] dark:bg-[#101214] p-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold truncate">
+                            {lq.referenceNumber} · {lq.contactName} ({lq.service})
+                          </p>
+                          <p className="text-[#777F89] truncate">
+                            {lq.estimatedCost || lq.budgetRange} · Status: {lq.status}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedLeadId(lq.id);
+                            setSection('leads');
+                          }}
+                          className="px-2.5 py-1 rounded-md border border-neutral-200 dark:border-neutral-700 font-semibold shrink-0"
+                        >
+                          Inspect
+                        </button>
+                      </div>
+                    ))}
+                    {firestoreLeadQuotes.length === 0 && (
+                      <p className="text-xs text-[#777F89]">No public quotation requests yet.</p>
+                    )}
+                  </div>
+
+                  <div className="pt-4 border-t border-neutral-200 dark:border-neutral-800 space-y-2">
+                    <h3 className="text-xs font-bold text-[#777F89]">Commercial GST Quotations</h3>
                     {quotations.map((q) => (
                       <div
                         key={q.id}
@@ -2610,10 +2822,10 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                       >
                         <div className="min-w-0">
                           <p className="font-semibold truncate">
-                            {q.quoteNumber} · {q.title}
+                            {q.quoteNumber || q.id} · {q.title || 'Commercial Quotation'}
                           </p>
                           <p className="text-[#777F89] tabular-nums">
-                            {formatCurrency(q.totalAmount, q.currency)} · {q.status}
+                            {formatCurrency(q.totalAmount ?? 0, q.currency || 'INR')} · {q.status}
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -2624,7 +2836,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                           >
                             Issue Invoice
                           </button>
-                          {renderInlineDelete(`quote:${q.id}`, q.quoteNumber, () =>
+                          {renderInlineDelete(`quote:${q.id}`, q.quoteNumber || q.id, () =>
                             handleDeleteQuotation(q)
                           )}
                         </div>

@@ -192,10 +192,37 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
           )}
         </nav>
 
-        {/* Zone 3: Theme controls + Primary CTA + mobile drawer toggle */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Theme controls group */}
-          <div className="relative flex items-center gap-1.5" ref={paletteRef}>
+        {/* Zone 3: Primary CTA + Theme controls (after CTA) + mobile drawer toggle */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <a
+            href="/start-project"
+            onClick={(e) => handleLinkClick(e, '/start-project')}
+            data-testid="header-quotation-cta"
+            className="hidden sm:inline-flex items-center justify-center px-3 xl:px-3.5 py-2 text-xs font-semibold rounded-lg gm-btn-primary whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
+          >
+            {siteSettings.heroCtaLabel || 'Get Quotation for Your Project'}
+          </a>
+
+          {/* Theme controls group directly after CTA */}
+          <div className="relative flex items-center gap-1.5 shrink-0" ref={paletteRef}>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={paletteOpen}
+              aria-label="Choose accent color theme"
+              title={`Theme color: ${activePreset.label}`}
+              data-testid="accent-palette-toggle"
+              className="relative p-2 rounded-lg border border-neutral-200/90 dark:border-neutral-700/90 bg-white/75 dark:bg-[#20252B]/75 text-[#101214] dark:text-[#F8FAFC] hover:bg-white dark:hover:bg-[#20252B] transition-all h-9 w-9 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
+            >
+              <Palette className="w-4 h-4" />
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#F8FAFC] dark:ring-[#101214]"
+                style={{ backgroundColor: activePreset.swatch }}
+              />
+            </button>
+
             <button
               type="button"
               onClick={toggleLightDark}
@@ -206,31 +233,13 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
                 resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
               }
               data-testid="theme-mode-toggle"
-              className="p-2 rounded-lg border border-neutral-200/90 dark:border-neutral-700/90 bg-white/75 dark:bg-[#20252B]/75 text-[#101214] dark:text-[#F8FAFC] hover:bg-white dark:hover:bg-[#20252B] transition-all min-h-[36px] min-w-[36px] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
+              className="p-2 rounded-lg border border-neutral-200/90 dark:border-neutral-700/90 bg-white/75 dark:bg-[#20252B]/75 text-[#101214] dark:text-[#F8FAFC] hover:bg-white dark:hover:bg-[#20252B] transition-all h-9 w-9 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
             >
               {resolvedTheme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
               ) : (
                 <Moon className="w-4 h-4 text-[#4B5563]" />
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPaletteOpen((prev) => !prev)}
-              aria-haspopup="menu"
-              aria-expanded={paletteOpen}
-              aria-label="Choose accent color theme"
-              title={`Theme color: ${activePreset.label}`}
-              data-testid="accent-palette-toggle"
-              className="relative p-2 rounded-lg border border-neutral-200/90 dark:border-neutral-700/90 bg-white/75 dark:bg-[#20252B]/75 text-[#101214] dark:text-[#F8FAFC] hover:bg-white dark:hover:bg-[#20252B] transition-all min-h-[36px] min-w-[36px] flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
-            >
-              <Palette className="w-4 h-4" />
-              <span
-                aria-hidden="true"
-                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[#F8FAFC] dark:ring-[#101214]"
-                style={{ backgroundColor: activePreset.swatch }}
-              />
             </button>
 
             <AnimatePresence>
@@ -242,7 +251,7 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.16 }}
-                  className="absolute right-0 top-12 w-52 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-[#1B1F24]/95 backdrop-blur-xl shadow-xl p-2 z-50"
+                  className="absolute right-0 top-11 w-52 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-[#1B1F24]/95 backdrop-blur-xl shadow-xl p-2 z-50"
                 >
                   <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#777F89]">
                     Accent Theme
@@ -285,21 +294,12 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
             </AnimatePresence>
           </div>
 
-          <a
-            href="/start-project"
-            onClick={(e) => handleLinkClick(e, '/start-project')}
-            data-testid="header-quotation-cta"
-            className="hidden sm:inline-flex items-center justify-center px-3 xl:px-3.5 py-2 text-xs font-semibold rounded-lg gm-btn-primary whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B82F6]"
-          >
-            {siteSettings.heroCtaLabel || 'Get Quotation for Your Project'}
-          </a>
-
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-expanded={mobileOpen}
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="lg:hidden p-2 rounded-lg text-[#101214] dark:text-[#F8FAFC] hover:bg-neutral-200/70 dark:hover:bg-neutral-800 transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
+            className="lg:hidden p-2 rounded-lg text-[#101214] dark:text-[#F8FAFC] hover:bg-neutral-200/70 dark:hover:bg-neutral-800 transition-colors h-9 w-9 flex items-center justify-center shrink-0"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>

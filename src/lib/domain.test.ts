@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildOnboardingEmailHtml,
   buildOnboardingWhatsAppMessage,
+  buildPublicQuotationPayload,
   buildQuotationWhatsAppMessage,
   calculateCommercialTotals,
   calculateInvoiceBalance,
@@ -21,6 +22,7 @@ import {
   resolveAccountDestination,
   resolveQuotationPreselect,
   resolveRoleFromAllowlist,
+  safeReadJsonResponse,
   sanitizeMediaUrl,
   shouldFallbackToRedirect,
 } from './domain';
@@ -353,5 +355,60 @@ test('getExternalLoginUrl avoids localhost and returns production Vercel login U
     'https://growmoreshop.vercel.app/login'
   );
 });
+
+test('buildPublicQuotationPayload sets status="new", consentAccepted=true, and includes estimatedCost', () => {
+  const payload = buildPublicQuotationPayload({
+    referenceNumber: 'GM-2026-TEST',
+    division: 'Websites',
+    service: 'Static Business Website',
+    estimatedCost: '₹5,000 – ₹12,000',
+    budgetRange: '₹5,000 – ₹15,000',
+    timeline: '5–7 days',
+    contactName: 'Rohan Mehta',
+    contactEmail: 'rohan@company.in',
+    contactPhone: '+91 98765 43210',
+    companyName: 'Acme Pvt Ltd',
+    summary: '5-page business site with WhatsApp quote integration.',
+  });
+  assert.equal(payload.status, 'new');
+  assert.equal(payload.consentAccepted, true);
+  assert.equal(payload.estimatedCost, '₹5,000 – ₹12,000');
+  assert.equal(payload.source, 'public_quotation');
+  assert.equal(payload.internalNotes, '');
+  assert.equal(payload.assignedTo, '');
+
+  const wa = buildQuotationWhatsAppMessage({
+    companyName: 'GrowMore',
+    referenceNumber: payload.referenceNumber,
+    division: payload.division,
+    service: payload.service,
+    estimatedCost: payload.estimatedCost,
+    budgetRange: payload.budgetRange,
+    timeline: payload.timeline,
+    contactName: payload.contactName,
+    contactEmail: payload.contactEmail,
+    contactPhone: payload.contactPhone,
+    clientCompany: payload.companyName,
+    summary: payload.summary,
+  });
+  assert.ok(wa.includes('Estimated Cost: ₹5,000 – ₹12,000'));
+});
+
+test('safeReadJsonResponse safely avoids SyntaxError when Vercel returns HTML fallback', async () => {
+  const htmlRes = new Response('<!doctype html><html><body>SPA</body></html>', {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+  const parsedHtml = await safeReadJsonResponse(htmlRes);
+  assert.deepEqual(parsedHtml, { isJson: false, data: null });
+
+  const jsonRes = new Response(JSON.stringify({ ok: true }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const parsedJson = await safeReadJsonResponse<{ ok: boolean }>(jsonRes);
+  assert.deepEqual(parsedJson, { isJson: true, data: { ok: true } });
+});
+
 
 

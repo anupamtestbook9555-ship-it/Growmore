@@ -227,6 +227,35 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPublicQuotationRequest(data) {
+      return data.keys().hasAll(['referenceNumber', 'division', 'service', 'summary', 'contactName', 'contactEmail', 'consentAccepted', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'source', 'referenceNumber', 'division', 'service', 'estimatedCost', 'budgetRange',
+          'timeline', 'objectives', 'contactName', 'contactEmail', 'contactPhone', 'companyName',
+          'summary', 'consentAccepted', 'status', 'internalNotes', 'assignedTo',
+          'createdAt', 'updatedAt'
+        ])
+        && (!('source' in data) || (data.source is string && data.source.size() <= 60))
+        && data.referenceNumber is string && data.referenceNumber.size() >= 4 && data.referenceNumber.size() <= 40
+        && data.division is string && data.division.size() >= 2 && data.division.size() <= 100
+        && data['service'] is string && data['service'].size() >= 2 && data['service'].size() <= 140
+        && (!('estimatedCost' in data) || (data.estimatedCost is string && data.estimatedCost.size() <= 160))
+        && (!('budgetRange' in data) || (data.budgetRange is string && data.budgetRange.size() <= 120))
+        && (!('timeline' in data) || (data.timeline is string && data.timeline.size() <= 120))
+        && (!('objectives' in data) || (data.objectives is string && data.objectives.size() <= 2000))
+        && data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 120
+        && data.contactEmail is string && data.contactEmail.size() >= 5 && data.contactEmail.size() <= 200
+        && (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 40))
+        && (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 160))
+        && data.summary is string && data.summary.size() >= 5 && data.summary.size() <= 3000
+        && data.consentAccepted is bool
+        && data.status in ['new', 'Under Review', 'Contacted', 'Proposal Sent', 'Negotiation', 'Converted', 'Lost']
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 2000))
+        && (!('assignedTo' in data) || (data.assignedTo is string && data.assignedTo.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidInvoice(data) {
       return data.keys().hasAll(['clientId', 'invoiceNumber', 'title', 'currency', 'subtotal', 'totalAmount', 'paidAmount', 'status', 'issueDate', 'dueDate', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -661,24 +690,35 @@ service cloud.firestore {
       }
     }
 
-    // 5. Quotations
+    // 5. Quotations (Public quotation requests + Admin commercial quotes)
     match /quotations/{quotationId} {
-      allow get: if isValidId(quotationId) && (isAdmin() || (isVerified() && existing().clientId == request.auth.uid));
+      allow get: if isValidId(quotationId)
+        && (isAdmin() || (isVerified() && ('clientId' in existing()) && existing().clientId == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.clientId == request.auth.uid);
       allow create: if isValidId(quotationId)
-        && isAdmin()
-        && isValidQuotation(incoming())
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && isValidQuotation(incoming()))
+          || (isValidPublicQuotationRequest(incoming())
+            && incoming().status == 'new'
+            && incoming().consentAccepted == true
+            && (!('internalNotes' in incoming()) || incoming().internalNotes == '')
+            && (!('assignedTo' in incoming()) || incoming().assignedTo == ''))
+        );
       allow update: if isValidId(quotationId)
         && isVerified()
-        && isValidQuotation(incoming())
-        && incoming().clientId == existing().clientId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isAdmin()
-          || (existing().clientId == request.auth.uid
+          (isAdmin() && (
+            (isValidQuotation(incoming()) && ('clientId' in existing()) && incoming().clientId == existing().clientId)
+            || isValidPublicQuotationRequest(incoming())
+          ))
+          || (('clientId' in existing())
+            && existing().clientId == request.auth.uid
+            && isValidQuotation(incoming())
+            && incoming().clientId == existing().clientId
             && existing().status in ['Sent', 'Viewed']
             && incoming().status in ['Viewed', 'Accepted', 'Rejected']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedVersion', 'updatedAt']))

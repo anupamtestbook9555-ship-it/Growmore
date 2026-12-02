@@ -454,6 +454,36 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["slug", "title", "category", "summary", "body", "published", "updatedBy", "updatedAt"]
+    },
+    "PublicQuotationRequest": {
+      "title": "PublicQuotationRequest",
+      "description": "Publicly submitted quotation request saved directly to Firestore quotations collection without requiring sign-in.",
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "maxLength": 60 },
+        "referenceNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "division": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "service": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "estimatedCost": { "type": "string", "maxLength": 160 },
+        "budgetRange": { "type": "string", "maxLength": 120 },
+        "timeline": { "type": "string", "maxLength": 120 },
+        "objectives": { "type": "string", "maxLength": 2000 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "consentAccepted": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["new", "Under Review", "Contacted", "Proposal Sent", "Negotiation", "Converted", "Lost"]
+        },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referenceNumber", "division", "service", "summary", "contactName", "contactEmail", "consentAccepted", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -491,7 +521,7 @@
     },
     "/quotations/{quotationId}": {
       "schema": { "$ref": "#/entities/Quotation" },
-      "description": "Commercial quotations."
+      "description": "Commercial quotations and public quotation requests (Admin-only read/manage; public unauthenticated create allowed for status=new)."
     },
     "/invoices/{invoiceId}": {
       "schema": { "$ref": "#/entities/Invoice" },

@@ -1,4 +1,5 @@
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -14,7 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { CurrencyCode, UserRole } from './domain';
+import { CurrencyCode, PublicQuotationPayload, UserRole } from './domain';
 
 export interface ProjectRecord {
   id: string;
@@ -78,22 +79,64 @@ export interface ProjectMessageRecord {
 
 export interface QuotationRecord {
   id: string;
-  clientId: string;
+  clientId?: string;
   projectId?: string;
-  quoteNumber: string;
-  title: string;
-  currency: CurrencyCode;
-  subtotal: number;
+  quoteNumber?: string;
+  title?: string;
+  currency?: CurrencyCode;
+  subtotal?: number;
   taxRatePercent?: number;
   taxAmount?: number;
   discountAmount?: number;
-  totalAmount: number;
+  totalAmount?: number;
   gstApplicable?: boolean;
-  status: 'Draft' | 'Sent' | 'Viewed' | 'Accepted' | 'Rejected' | 'Expired';
-  issueDate: string;
-  expiryDate: string;
+  status: string;
+  issueDate?: string;
+  expiryDate?: string;
   terms?: string;
   acceptedVersion?: string;
+  // Public quotation request fields (saved directly from Get Quotation without auth)
+  source?: string;
+  referenceNumber?: string;
+  division?: string;
+  service?: string;
+  estimatedCost?: string;
+  budgetRange?: string;
+  timeline?: string;
+  objectives?: string;
+  contactName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  companyName?: string;
+  summary?: string;
+  consentAccepted?: boolean;
+  internalNotes?: string;
+  assignedTo?: string;
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export interface PublicQuotationRequestRecord {
+  id: string;
+  source: string;
+  referenceNumber: string;
+  division: string;
+  service: string;
+  estimatedCost: string;
+  budgetRange: string;
+  timeline: string;
+  objectives: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  companyName: string;
+  summary: string;
+  consentAccepted: boolean;
+  status: string;
+  internalNotes: string;
+  assignedTo: string;
+  createdAt: any;
+  updatedAt: any;
 }
 
 export interface InvoiceRecord {
@@ -450,6 +493,30 @@ export function subscribeProjects(
   );
 }
 
+export async function submitPublicQuotationRequest(
+  payload: PublicQuotationPayload
+): Promise<string> {
+  const docRef = await addDoc(collection(db, 'quotations'), {
+    ...payload,
+    status: 'new',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return docRef.id;
+}
+
+export async function updatePublicQuotationRequest(
+  quotationId: string,
+  patch: Partial<
+    Pick<PublicQuotationRequestRecord, 'status' | 'internalNotes' | 'assignedTo' | 'estimatedCost'>
+  >
+): Promise<void> {
+  await updateDoc(doc(db, 'quotations', quotationId), {
+    ...patch,
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export function subscribeQuotations(
   isAdmin: boolean,
   uid: string,
@@ -457,7 +524,7 @@ export function subscribeQuotations(
   onError?: (err: Error) => void
 ) {
   const ref = isAdmin
-    ? collection(db, 'quotations')
+    ? query(collection(db, 'quotations'), orderBy('createdAt', 'desc'))
     : query(collection(db, 'quotations'), where('clientId', '==', uid));
   return onSnapshot(
     ref,

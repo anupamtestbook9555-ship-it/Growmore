@@ -78,5 +78,10 @@ test('Dirty Dozen Invariants are enforced in firestore.rules', () => {
 
   // 15. Bootstrapped super-admin email match is case-insensitive
   assert.match(rulesContent, /request\.auth\.token\.email\.lower\(\) == 'anupamtestbook9555@gmail\.com'/);
+
+  // 16. Public quotation creation enforces status == 'new', consentAccepted == true, and keeps list/delete Admin-scoped
+  assert.match(rulesContent, /isValidPublicQuotationRequest\(incoming\(\)\)/);
+  assert.match(rulesContent, /incoming\(\)\.status == 'new'/);
+  assert.match(rulesContent, /match \/quotations\/\{quotationId\}[\s\S]*allow delete: if isValidId\(quotationId\) && isAdmin\(\);/);
 });
 

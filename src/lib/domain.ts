@@ -83,6 +83,7 @@ export function buildQuotationWhatsAppMessage(params: {
   referenceNumber: string;
   division: string;
   service: string;
+  estimatedCost?: string;
   budgetRange: string;
   timeline: string;
   contactName: string;
@@ -99,6 +100,7 @@ export function buildQuotationWhatsAppMessage(params: {
     `Reference: ${params.referenceNumber}`,
     `Category: ${params.division}`,
     `Service: ${params.service}`,
+    params.estimatedCost ? `Estimated Cost: ${params.estimatedCost}` : null,
     `Budget Range: ${params.budgetRange}`,
     `Timeline: ${params.timeline}`,
     `Name: ${params.contactName}`,
@@ -631,3 +633,80 @@ export const approvalDecisionSchema = z.object({
   status: z.enum(['Approved', 'Revision Requested', 'Rejected']),
   clientComment: z.string().min(3, 'Please include a short note with your decision.').max(1500),
 });
+
+export interface PublicQuotationPayload {
+  source: string;
+  referenceNumber: string;
+  division: string;
+  service: string;
+  estimatedCost: string;
+  budgetRange: string;
+  timeline: string;
+  objectives: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  companyName: string;
+  summary: string;
+  consentAccepted: true;
+  status: 'new';
+  internalNotes: '';
+  assignedTo: '';
+}
+
+export function buildPublicQuotationPayload(params: {
+  referenceNumber: string;
+  division: string;
+  service: string;
+  estimatedCost?: string;
+  budgetRange?: string;
+  timeline?: string;
+  objectives?: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone?: string;
+  companyName?: string;
+  summary: string;
+  source?: string;
+}): PublicQuotationPayload {
+  const cleanBudget = (params.budgetRange || '').trim().slice(0, 120);
+  const cleanEstimate = (params.estimatedCost || cleanBudget || 'Custom Scope').trim().slice(0, 160);
+  return {
+    source: (params.source || 'public_quotation').trim().slice(0, 60),
+    referenceNumber: params.referenceNumber.trim().slice(0, 40),
+    division: params.division.trim().slice(0, 100),
+    service: params.service.trim().slice(0, 140),
+    estimatedCost: cleanEstimate,
+    budgetRange: cleanBudget || cleanEstimate.slice(0, 120),
+    timeline: (params.timeline || 'Flexible / Undecided').trim().slice(0, 120),
+    objectives: (params.objectives || '').trim().slice(0, 2000),
+    contactName: params.contactName.trim().slice(0, 120),
+    contactEmail: params.contactEmail.trim().slice(0, 200),
+    contactPhone: (params.contactPhone || '').trim().slice(0, 40),
+    companyName: (params.companyName || '').trim().slice(0, 160),
+    summary: params.summary.trim().slice(0, 3000),
+    consentAccepted: true,
+    status: 'new',
+    internalNotes: '',
+    assignedTo: '',
+  };
+}
+
+/**
+ * Safely parses JSON from a fetch Response, returning null instead of throwing
+ * `SyntaxError: Unexpected token '<'` when static SPA hosting returns HTML.
+ */
+export async function safeReadJsonResponse<T = any>(
+  res: Response
+): Promise<{ isJson: boolean; data: T | null }> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return { isJson: false, data: null };
+  }
+  try {
+    const data = (await res.json()) as T;
+    return { isJson: true, data };
+  } catch {
+    return { isJson: false, data: null };
+  }
+}

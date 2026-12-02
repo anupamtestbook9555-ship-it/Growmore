@@ -8,11 +8,15 @@ import {
 } from '../data/growmoreData';
 import { useSiteCatalog } from '../context/SiteCatalogContext';
 import {
+  buildPublicQuotationPayload,
   buildQuotationWhatsAppMessage,
   formatWhatsAppUrl,
+  generateInquiryRef,
+  isMobileUserAgent,
   projectInquirySchema,
   resolveQuotationPreselect,
 } from '../lib/domain';
+import { submitPublicQuotationRequest } from '../lib/firestoreRepo';
 import { GROWMORE_EASE } from '../components/MotionPrimitives';
 
 interface StartProjectPageProps {
@@ -156,7 +160,7 @@ export function StartProjectPage({ onNavigate }: StartProjectPageProps) {
       contactEmail,
       contactPhone,
       companyName,
-      source: 'website_wizard',
+      source: 'public_quotation',
       consentAccepted,
       websiteTrap,
     });
@@ -168,25 +172,38 @@ export function StartProjectPage({ onNavigate }: StartProjectPageProps) {
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/leads', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Idempotency-Key': idempotencyKey,
-        },
-        body: JSON.stringify(parsed.data),
+      const ref = generateInquiryRef();
+      const estimatedCost = selectedServiceItem?.priceRange || parsed.data.budgetRange;
+      const quotationPayload = buildPublicQuotationPayload({
+        referenceNumber: ref,
+        division: parsed.data.division,
+        service: parsed.data.service,
+        estimatedCost,
+        budgetRange: parsed.data.budgetRange,
+        timeline: parsed.data.timeline,
+        objectives: parsed.data.objectives,
+        contactName: parsed.data.contactName,
+        contactEmail: parsed.data.contactEmail,
+        contactPhone: parsed.data.contactPhone,
+        companyName: parsed.data.companyName,
+        summary: parsed.data.summary,
+        source: 'public_quotation',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not submit inquiry.');
+
+      let savedToFirestore = false;
+      try {
+        await submitPublicQuotationRequest(quotationPayload);
+        savedToFirestore = true;
+      } catch (firestoreErr) {
+        console.warn('Firestore quotation save warning (WhatsApp flow continues):', firestoreErr);
       }
 
-      const ref = String(data.referenceNumber || '');
       const waMsg = buildQuotationWhatsAppMessage({
         companyName: siteSettings.companyName,
         referenceNumber: ref,
         division: parsed.data.division,
         service: parsed.data.service,
+        estimatedCost,
         budgetRange: parsed.data.budgetRange,
         timeline: parsed.data.timeline,
         contactName: parsed.data.contactName,
@@ -200,15 +217,21 @@ export function StartProjectPage({ onNavigate }: StartProjectPageProps) {
       setReferenceNumber(ref);
       setWhatsAppUrl(waLink);
       setEmailDispatchNote(
-        data?.emailNotification?.sent
-          ? `Automated notification email dispatched to our studio desk.`
-          : `Lead saved in Admin Leads Pipeline & notification logged for follow-up.`
+        savedToFirestore
+          ? 'Quotation saved directly to our Admin Quotations Panel & ready on WhatsApp.'
+          : 'Your quotation summary is ready on WhatsApp. Tap the button below if WhatsApp did not open automatically.'
       );
       setStep(7);
 
-      // Automatically open WhatsApp quotation chat in a new tab (with fallback button below if blocked)
+      // Automatically launch WhatsApp (direct redirect on mobile to prevent popup blocking; new tab on desktop)
       try {
-        window.open(waLink, '_blank', 'noopener,noreferrer');
+        if (typeof navigator !== 'undefined' && isMobileUserAgent(navigator.userAgent)) {
+          window.setTimeout(() => {
+            window.location.href = waLink;
+          }, 100);
+        } else {
+          window.open(waLink, '_blank', 'noopener,noreferrer');
+        }
       } catch {
         // Ignore popup restrictions; fallback button stays visible on Step 7
       }

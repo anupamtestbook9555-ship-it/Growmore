@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Mail, MapPin, MessageCircle, Phone } from 'lucide-react';
 import { useSiteCatalog } from '../context/SiteCatalogContext';
-import { formatWhatsAppUrl } from '../lib/domain';
+import {
+  buildPublicQuotationPayload,
+  contactMessageSchema,
+  formatWhatsAppUrl,
+  generateInquiryRef,
+} from '../lib/domain';
+import { submitPublicQuotationRequest } from '../lib/firestoreRepo';
 
 export function ContactPage() {
   const { divisions, siteSettings } = useSiteCatalog();
@@ -19,31 +25,40 @@ export function ContactPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!consentAccepted) {
-      setError('Please accept the privacy notice before sending your message.');
+
+    const parsed = contactMessageSchema.safeParse({
+      name,
+      email,
+      phone,
+      company,
+      topic,
+      message,
+      consentAccepted,
+    });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message || 'Please check your contact details.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          email,
-          phone,
-          company,
-          topic,
-          message,
-          consentAccepted: true,
-        }),
+      const ref = generateInquiryRef();
+      const payload = buildPublicQuotationPayload({
+        referenceNumber: ref,
+        division: parsed.data.topic,
+        service: 'General Consultation',
+        estimatedCost: 'Custom Consultation',
+        budgetRange: 'Not sure yet — help me scope',
+        timeline: 'Flexible / Undecided',
+        contactName: parsed.data.name,
+        contactEmail: parsed.data.email,
+        contactPhone: parsed.data.phone,
+        companyName: parsed.data.company,
+        summary: parsed.data.message,
+        source: 'contact_form',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not send message.');
-      }
-      setReference(data.referenceNumber);
+      await submitPublicQuotationRequest(payload);
+      setReference(ref);
       setName('');
       setEmail('');
       setPhone('');

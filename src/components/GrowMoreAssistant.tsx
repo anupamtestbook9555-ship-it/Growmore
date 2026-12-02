@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, MessageSquare, Minimize2, Send, X } from 'lucide-react';
 import { useSiteCatalog } from '../context/SiteCatalogContext';
+import {
+  buildPublicQuotationPayload,
+  generateInquiryRef,
+  safeReadJsonResponse,
+} from '../lib/domain';
+import { submitPublicQuotationRequest } from '../lib/firestoreRepo';
 
 interface ChatTurn {
   role: 'user' | 'model';
@@ -68,11 +74,14 @@ export function GrowMoreAssistant({ onNavigate }: GrowMoreAssistantProps) {
           message: clean,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Assistant could not reply.');
+      const { isJson, data } = await safeReadJsonResponse<{ reply?: string; error?: string }>(res);
+      if (!isJson || !res.ok || !data?.reply) {
+        throw new Error(
+          data?.error ||
+            'Our AI chat server is offline on this static deployment, but you can request an instant quotation right from "Get Quotation for Your Project" or chat with us on WhatsApp!'
+        );
       }
-      setMessages((prev) => [...prev, { role: 'model', text: data.reply }]);
+      setMessages((prev) => [...prev, { role: 'model', text: data.reply as string }]);
     } catch (err: any) {
       setMessages((prev) => [
         ...prev,
@@ -80,7 +89,7 @@ export function GrowMoreAssistant({ onNavigate }: GrowMoreAssistantProps) {
           role: 'model',
           text:
             err?.message ||
-            'Our live assistant is temporarily unavailable. You can submit your scope directly on the Get Quotation for Your Project page or contact our team.',
+            'You can submit your scope directly on the Get Quotation for Your Project page or contact our team on WhatsApp.',
         },
       ]);
     } finally {
@@ -95,35 +104,38 @@ export function GrowMoreAssistant({ onNavigate }: GrowMoreAssistantProps) {
       setLeadError('Please confirm consent before submitting your contact details.');
       return;
     }
+    if (leadName.trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(leadEmail.trim())) {
+      setLeadError('Please provide a valid full name and email address.');
+      return;
+    }
+    if (leadSummary.trim().length < 5) {
+      setLeadError('Please share a brief summary (at least 5 characters).');
+      return;
+    }
     setLeadSubmitting(true);
     try {
-      const res = await fetch('/api/leads', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          division: leadDivision,
-          service: 'Assistant Consultation',
-          summary: leadSummary,
-          budgetRange: 'Not sure yet — help me scope',
-          timeline: 'Flexible / Undecided',
-          contactName: leadName,
-          contactEmail: leadEmail,
-          contactPhone: leadPhone,
-          source: 'growmore_assistant',
-          consentAccepted: true,
-        }),
+      const ref = generateInquiryRef();
+      const payload = buildPublicQuotationPayload({
+        referenceNumber: ref,
+        division: leadDivision,
+        service: 'Assistant Consultation',
+        estimatedCost: 'Custom Scope',
+        budgetRange: 'Not sure yet — help me scope',
+        timeline: 'Flexible / Undecided',
+        contactName: leadName,
+        contactEmail: leadEmail,
+        contactPhone: leadPhone,
+        summary: leadSummary,
+        source: 'growmore_assistant',
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not submit inquiry.');
-      }
-      setCapturedRef(data.referenceNumber);
+      await submitPublicQuotationRequest(payload);
+      setCapturedRef(ref);
       setShowLeadCapture(false);
       setMessages((prev) => [
         ...prev,
         {
           role: 'model',
-          text: `Thank you, ${leadName}. Your inquiry has been logged with reference ${data.referenceNumber}. Our team will follow up via email shortly.`,
+          text: `Thank you, ${leadName}. Your quotation inquiry has been saved under reference ${ref}. Our team will follow up shortly.`,
         },
       ]);
     } catch (err: any) {
