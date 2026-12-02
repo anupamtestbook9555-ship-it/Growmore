@@ -1,17 +1,49 @@
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
+  browserSessionPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  detectInAppBrowser,
+  formatAuthErrorDetails,
+  shouldFallbackToRedirect,
+} from './domain';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const clientEnv = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
+
+const resolvedFirebaseConfig = {
+  apiKey: String(clientEnv.VITE_FIREBASE_API_KEY || '').trim() || firebaseConfig.apiKey,
+  authDomain: String(clientEnv.VITE_FIREBASE_AUTH_DOMAIN || '').trim() || firebaseConfig.authDomain,
+  projectId: String(clientEnv.VITE_FIREBASE_PROJECT_ID || '').trim() || firebaseConfig.projectId,
+  storageBucket:
+    String(clientEnv.VITE_FIREBASE_STORAGE_BUCKET || '').trim() || firebaseConfig.storageBucket,
+  messagingSenderId:
+    String(clientEnv.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim() ||
+    firebaseConfig.messagingSenderId,
+  appId: String(clientEnv.VITE_FIREBASE_APP_ID || '').trim() || firebaseConfig.appId,
+};
+
+const resolvedDatabaseId =
+  String(clientEnv.VITE_FIREBASE_DATABASE_ID || '').trim() || firebaseConfig.firestoreDatabaseId;
+
+const app = initializeApp(resolvedFirebaseConfig);
+export const db = getFirestore(app, resolvedDatabaseId);
 export const auth = getAuth(app);
+export const firebaseProjectId = resolvedFirebaseConfig.projectId;
+export const firebaseAuthDomain = resolvedFirebaseConfig.authDomain;
+
+export const REDIRECT_PENDING_STORAGE_KEY = 'gm_auth_redirect_pending';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -23,12 +55,44 @@ export const WORKSPACE_SCOPES = [
 ] as const;
 
 const baseProvider = new GoogleAuthProvider();
+baseProvider.setCustomParameters({ prompt: 'select_account' });
+
 const workspaceProvider = new GoogleAuthProvider();
+workspaceProvider.setCustomParameters({ prompt: 'select_account' });
 WORKSPACE_SCOPES.forEach((scope) => workspaceProvider.addScope(scope));
 
 // In-memory Workspace OAuth access token (never stored in localStorage/sessionStorage)
 let cachedWorkspaceAccessToken: string | null = null;
 let isSigningIn = false;
+let persistencePromise: Promise<void> | null = null;
+
+export function ensureAuthPersistence(): Promise<void> {
+  if (persistencePromise) return persistencePromise;
+  persistencePromise = (async () => {
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+    } catch {
+      try {
+        await setPersistence(auth, indexedDBLocalPersistence);
+      } catch {
+        try {
+          await setPersistence(auth, browserSessionPersistence);
+        } catch {
+          // Non-fatal: continue with default memory persistence
+        }
+      }
+    }
+  })();
+  return persistencePromise;
+}
+
+// Kick off persistence setup immediately on module load
+void ensureAuthPersistence();
+
+export function formatFirebaseAuthError(error: unknown) {
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  return formatAuthErrorDetails(error, hostname, firebaseProjectId);
+}
 
 export async function testFirestoreConnection(): Promise<boolean> {
   try {
@@ -54,26 +118,72 @@ export function subscribeToAuth(
   });
 }
 
-export async function googleSignIn(includeWorkspaceScopes = false): Promise<{
+export async function resolveFirebaseRedirectSignIn(): Promise<{
   user: User;
   accessToken: string | null;
+} | null> {
+  await ensureAuthPersistence();
+  const result = await getRedirectResult(auth);
+  if (!result) return null;
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    cachedWorkspaceAccessToken = credential.accessToken;
+  }
+  return { user: result.user, accessToken: cachedWorkspaceAccessToken };
+}
+
+export async function googleSignIn(includeWorkspaceScopes = false): Promise<{
+  user: User | null;
+  accessToken: string | null;
+  redirected?: boolean;
 }> {
   isSigningIn = true;
   try {
+    await ensureAuthPersistence();
     const provider = includeWorkspaceScopes ? workspaceProvider : baseProvider;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (includeWorkspaceScopes && credential?.accessToken) {
-      cachedWorkspaceAccessToken = credential.accessToken;
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const inApp = detectInAppBrowser(ua);
+
+    if (inApp.isInApp) {
+      const err: any = new Error(
+        `Google blocks OAuth sign-in inside ${inApp.appName || 'in-app'} browsers.`
+      );
+      err.code = 'auth/disallowed-useragent';
+      throw err;
     }
-    return { user: result.user, accessToken: cachedWorkspaceAccessToken };
+
+    try {
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (includeWorkspaceScopes && credential?.accessToken) {
+        cachedWorkspaceAccessToken = credential.accessToken;
+      }
+      return { user: result.user, accessToken: cachedWorkspaceAccessToken };
+    } catch (err: any) {
+      const code = typeof err?.code === 'string' ? err.code : '';
+      const isTopLevelWindow = typeof window !== 'undefined' && window.self === window.top;
+
+      if (shouldFallbackToRedirect(code, ua, isTopLevelWindow)) {
+        try {
+          window.sessionStorage.setItem(REDIRECT_PENDING_STORAGE_KEY, '1');
+        } catch {
+          // Ignore storage errors in restricted modes
+        }
+        await signInWithRedirect(auth, provider);
+        return { user: null, accessToken: null, redirected: true };
+      }
+      throw err;
+    }
   } finally {
     isSigningIn = false;
   }
 }
 
 export async function connectGoogleWorkspaceScopes(): Promise<string> {
-  const { accessToken } = await googleSignIn(true);
+  const { accessToken, redirected } = await googleSignIn(true);
+  if (redirected) {
+    throw new Error('Redirecting to Google to authorize Workspace permissions...');
+  }
   if (!accessToken) {
     throw new Error('Could not obtain Google Workspace access token from popup.');
   }
@@ -86,6 +196,13 @@ export function getCachedWorkspaceToken(): string | null {
 
 export async function firebaseLogout(): Promise<void> {
   cachedWorkspaceAccessToken = null;
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(REDIRECT_PENDING_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore
+  }
   await auth.signOut();
 }
 

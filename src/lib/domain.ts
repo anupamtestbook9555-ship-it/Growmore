@@ -299,6 +299,200 @@ export function resolveRoleFromAllowlist(
   return 'CLIENT';
 }
 
+export function classifySessionVerificationResponse(
+  status: number,
+  contentType: string | null
+): 'ok' | 'unauthorized' | 'unavailable' {
+  const isJson = Boolean(contentType && contentType.toLowerCase().includes('application/json'));
+  if (status >= 200 && status < 300 && isJson) {
+    return 'ok';
+  }
+  if ((status === 401 || status === 403) && isJson) {
+    return 'unauthorized';
+  }
+  return 'unavailable';
+}
+
+export interface InAppBrowserInfo {
+  isInApp: boolean;
+  appName: string | null;
+}
+
+export function detectInAppBrowser(userAgent: string | undefined | null): InAppBrowserInfo {
+  const ua = userAgent || '';
+  if (!ua) return { isInApp: false, appName: null };
+
+  if (/WhatsApp/i.test(ua)) return { isInApp: true, appName: 'WhatsApp' };
+  if (/Instagram/i.test(ua)) return { isInApp: true, appName: 'Instagram' };
+  if (/FBAN|FBAV|FB_IAB|FBIOS|Facebook/i.test(ua)) return { isInApp: true, appName: 'Facebook' };
+  if (/LinkedInApp/i.test(ua)) return { isInApp: true, appName: 'LinkedIn' };
+  if (/Twitter/i.test(ua)) return { isInApp: true, appName: 'X / Twitter' };
+  if (/Snapchat/i.test(ua)) return { isInApp: true, appName: 'Snapchat' };
+  if (/Line\//i.test(ua)) return { isInApp: true, appName: 'LINE' };
+  if (/\bwv\b/i.test(ua) && /Android/i.test(ua)) {
+    return { isInApp: true, appName: 'In-App WebView' };
+  }
+
+  return { isInApp: false, appName: null };
+}
+
+export function isMobileUserAgent(userAgent: string | undefined | null): boolean {
+  const ua = userAgent || '';
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+}
+
+export function shouldFallbackToRedirect(
+  errorCode: string,
+  userAgent: string | undefined | null,
+  isTopLevelWindow: boolean
+): boolean {
+  if (!isTopLevelWindow) return false;
+
+  const nonRedirectableErrors = new Set([
+    'auth/unauthorized-domain',
+    'auth/disallowed-useragent',
+    'auth/network-request-failed',
+    'auth/operation-not-allowed',
+    'auth/invalid-api-key',
+    'auth/app-not-authorized',
+    'auth/configuration-not-found',
+  ]);
+  if (nonRedirectableErrors.has(errorCode)) {
+    return false;
+  }
+
+  const popupFailureCodes = new Set([
+    'auth/popup-blocked',
+    'auth/popup-closed-by-user',
+    'auth/cancelled-popup-request',
+    'auth/operation-not-supported-in-this-environment',
+    'auth/internal-error',
+    'auth/web-storage-unsupported',
+  ]);
+  if (popupFailureCodes.has(errorCode)) {
+    return true;
+  }
+
+  return isMobileUserAgent(userAgent);
+}
+
+export function getExternalLoginUrl(origin?: string): string {
+  const cleanOrigin = (origin || '').trim().replace(/\/+$/, '');
+  if (
+    cleanOrigin &&
+    !cleanOrigin.includes('localhost') &&
+    !cleanOrigin.includes('127.0.0.1')
+  ) {
+    return `${cleanOrigin}/login`;
+  }
+  return 'https://growmoreshop.vercel.app/login';
+}
+
+export interface FormattedAuthError {
+  code: string;
+  message: string;
+  unauthorizedHostname?: string;
+  consoleUrl?: string;
+}
+
+export function formatAuthErrorDetails(
+  error: unknown,
+  currentHostname = '',
+  firebaseProjectId = ''
+): FormattedAuthError {
+  const rawCode =
+    typeof error === 'object' && error !== null && 'code' in error && typeof (error as any).code === 'string'
+      ? (error as any).code.trim()
+      : '';
+  const rawMsg =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as any).message)
+      : String(error || 'Sign-in failed.');
+
+  const matchedCode = rawMsg.match(/\(?(auth\/[a-z0-9-]+)\)?/i)?.[1];
+  const code =
+    rawCode ||
+    matchedCode ||
+    (/disallowed_useragent/i.test(rawMsg) ? 'auth/disallowed-useragent' : 'auth/unknown');
+
+  if (code === 'auth/unauthorized-domain') {
+    const cleanHost = currentHostname.trim();
+    const consoleUrl = firebaseProjectId
+      ? `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`
+      : undefined;
+    return {
+      code,
+      unauthorizedHostname: cleanHost || undefined,
+      consoleUrl,
+      message: cleanHost
+        ? `Domain "${cleanHost}" is not authorized in Firebase Authentication. Add "${cleanHost}" in Firebase Console > Authentication > Settings > Authorized domains.`
+        : 'This domain is not authorized in Firebase Authentication. Add your deployment domain in Firebase Console > Authentication > Settings > Authorized domains.',
+    };
+  }
+
+  if (code === 'auth/disallowed-useragent') {
+    return {
+      code,
+      message:
+        'Google blocks sign-in inside in-app browsers such as WhatsApp, Instagram, or Facebook. Tap the three-dot menu and choose "Open in Chrome" or "Open in Safari", or copy the login link below.',
+    };
+  }
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      message: 'Google sign-in popup was closed before completing login. Please try again.',
+    };
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return {
+      code,
+      message:
+        'Your browser blocked the Google sign-in popup. Please allow popups for this site or try again.',
+    };
+  }
+
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return {
+      code,
+      message:
+        'Google sign-in is not supported in this embedded browser environment. Open https://growmoreshop.vercel.app/login directly in Chrome or Safari.',
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      message:
+        'Google Sign-In provider is not enabled in Firebase Authentication (auth/operation-not-allowed). Enable Google in Firebase Console > Authentication > Sign-in method.',
+    };
+  }
+
+  if (code === 'auth/invalid-api-key' || code === 'auth/app-not-authorized') {
+    return {
+      code,
+      message: `Firebase configuration error (${code}). Verify your client Firebase API key and project configuration.`,
+    };
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      message:
+        'Network connection error while contacting Google Sign-In (auth/network-request-failed). Check your internet connection and retry.',
+    };
+  }
+
+  const baseMessage = rawMsg || 'Google sign-in failed.';
+  return {
+    code,
+    message: baseMessage.includes(code) ? baseMessage : `${baseMessage} (${code})`,
+  };
+}
+
 export function formatCurrency(amount: number, currency: CurrencyCode = 'INR'): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const locale = currency === 'INR' ? 'en-IN' : 'en-US';

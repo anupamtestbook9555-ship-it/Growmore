@@ -7,10 +7,14 @@ import {
   calculateCommercialTotals,
   calculateInvoiceBalance,
   calculateProjectProgress,
+  classifySessionVerificationResponse,
+  detectInAppBrowser,
   escapeHtmlText,
+  formatAuthErrorDetails,
   formatCurrency,
   formatWhatsAppUrl,
   generateInquiryRef,
+  getExternalLoginUrl,
   normalizeEmail,
   normalizeWhatsAppDigits,
   projectInquirySchema,
@@ -18,6 +22,7 @@ import {
   resolveQuotationPreselect,
   resolveRoleFromAllowlist,
   sanitizeMediaUrl,
+  shouldFallbackToRedirect,
 } from './domain';
 
 test('normalizeEmail trims whitespace and lowercases consistently', () => {
@@ -258,3 +263,95 @@ test('projectInquirySchema rejects missing consent or invalid email', () => {
   });
   assert.equal(valid.success, true);
 });
+
+test('classifySessionVerificationResponse distinguishes backend JSON from static SPA fallback', () => {
+  assert.equal(classifySessionVerificationResponse(200, 'application/json; charset=utf-8'), 'ok');
+  assert.equal(classifySessionVerificationResponse(401, 'application/json'), 'unauthorized');
+  assert.equal(classifySessionVerificationResponse(403, 'application/json'), 'unauthorized');
+  assert.equal(classifySessionVerificationResponse(404, 'text/html; charset=utf-8'), 'unavailable');
+  assert.equal(classifySessionVerificationResponse(200, 'text/html; charset=utf-8'), 'unavailable');
+  assert.equal(classifySessionVerificationResponse(500, 'text/plain'), 'unavailable');
+});
+
+test('formatAuthErrorDetails surfaces clear unauthorized-domain hostname and Firebase Console link', () => {
+  const unauth = formatAuthErrorDetails(
+    { code: 'auth/unauthorized-domain', message: 'Firebase: Error (auth/unauthorized-domain).' },
+    'growmore-web.vercel.app',
+    'vibrant-analyzer-m67m6'
+  );
+  assert.equal(unauth.code, 'auth/unauthorized-domain');
+  assert.equal(unauth.unauthorizedHostname, 'growmore-web.vercel.app');
+  assert.equal(
+    unauth.consoleUrl,
+    'https://console.firebase.google.com/project/vibrant-analyzer-m67m6/authentication/settings'
+  );
+  assert.ok(unauth.message.includes('growmore-web.vercel.app'));
+
+  const closed = formatAuthErrorDetails({ code: 'auth/popup-closed-by-user' });
+  assert.equal(closed.code, 'auth/popup-closed-by-user');
+  assert.ok(closed.message.toLowerCase().includes('closed'));
+
+  const disallowed = formatAuthErrorDetails({ code: 'auth/disallowed-useragent' });
+  assert.equal(disallowed.code, 'auth/disallowed-useragent');
+  assert.ok(disallowed.message.includes('Chrome'));
+
+  const opNotAllowed = formatAuthErrorDetails({ code: 'auth/operation-not-allowed' });
+  assert.equal(opNotAllowed.code, 'auth/operation-not-allowed');
+  assert.ok(opNotAllowed.message.includes('auth/operation-not-allowed'));
+  assert.ok(!opNotAllowed.message.toLowerCase().includes('network connection error'));
+
+  const unknownCfg = formatAuthErrorDetails({ code: 'auth/custom-config-error', message: 'Misconfigured' });
+  assert.equal(unknownCfg.code, 'auth/custom-config-error');
+  assert.ok(unknownCfg.message.includes('auth/custom-config-error'));
+});
+
+test('detectInAppBrowser identifies WhatsApp, social webviews, and regular browsers accurately', () => {
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 WhatsApp/2.24.1 Mobile'),
+    { isInApp: true, appName: 'WhatsApp' }
+  );
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Instagram 310.0'),
+    { isInApp: true, appName: 'Instagram' }
+  );
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) FBAN/FBIOS;FBAV/440.0'),
+    { isInApp: true, appName: 'Facebook' }
+  );
+  assert.deepEqual(
+    detectInAppBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36'),
+    { isInApp: false, appName: null }
+  );
+});
+
+test('shouldFallbackToRedirect falls back on popup/mobile errors only in top-level windows', () => {
+  const desktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0';
+  const mobileUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148 Safari/604.1';
+
+  assert.equal(shouldFallbackToRedirect('auth/popup-blocked', desktopUa, true), true);
+  assert.equal(shouldFallbackToRedirect('auth/popup-closed-by-user', desktopUa, true), true);
+  assert.equal(
+    shouldFallbackToRedirect('auth/operation-not-supported-in-this-environment', desktopUa, true),
+    true
+  );
+  assert.equal(shouldFallbackToRedirect('auth/unknown', mobileUa, true), true);
+
+  // Never fall back inside iframes or on non-redirectable configuration/webview errors
+  assert.equal(shouldFallbackToRedirect('auth/popup-blocked', desktopUa, false), false);
+  assert.equal(shouldFallbackToRedirect('auth/unauthorized-domain', desktopUa, true), false);
+  assert.equal(shouldFallbackToRedirect('auth/disallowed-useragent', mobileUa, true), false);
+  assert.equal(shouldFallbackToRedirect('auth/network-request-failed', desktopUa, true), false);
+});
+
+test('getExternalLoginUrl avoids localhost and returns production Vercel login URL', () => {
+  assert.equal(
+    getExternalLoginUrl('https://growmoreshop.vercel.app'),
+    'https://growmoreshop.vercel.app/login'
+  );
+  assert.equal(
+    getExternalLoginUrl('http://localhost:3000'),
+    'https://growmoreshop.vercel.app/login'
+  );
+});
+
+
