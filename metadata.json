@@ -1,0 +1,6 @@
+{
+  "name": "GrowMore",
+  "description": "GrowMore — Digital Solutions & Creative Technology. A connected agency platform with public website, client portal, operations dashboard, Google Workspace integration, and AI assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

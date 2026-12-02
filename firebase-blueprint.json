@@ -1,0 +1,553 @@
+{
+  "entities": {
+    "AdminAccess": {
+      "title": "AdminAccess",
+      "description": "Server-controlled staff and administrator allowlist entry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "TEAM_MEMBER"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Non-PII public/portal identity card for a GrowMore user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "TEAM_MEMBER", "CLIENT"] },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "pending", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII record for a GrowMore user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "billingAddress": { "type": "string", "maxLength": 400 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Qualified project inquiry or chatbot-captured lead.",
+      "type": "object",
+      "properties": {
+        "referenceNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "division": { "type": "string", "maxLength": 80 },
+        "service": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "objectives": { "type": "string", "maxLength": 2000 },
+        "budgetRange": { "type": "string", "maxLength": 80 },
+        "timeline": { "type": "string", "maxLength": 80 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "source": { "type": "string", "maxLength": 60 },
+        "consentAccepted": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["New", "Under Review", "Contacted", "Proposal Sent", "Negotiation", "Converted", "Lost"]
+        },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "lostReason": { "type": "string", "maxLength": 400 },
+        "followUpDate": { "type": "string", "maxLength": 40 },
+        "aiSummary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referenceNumber", "division", "service", "summary", "contactName", "contactEmail", "consentAccepted", "status", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Active or completed agency delivery project scoped to a client.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientCompany": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "division": { "type": "string", "maxLength": 80 },
+        "scope": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["Discovery", "Planning", "Design", "Development", "Launch", "Growth", "Completed"] },
+        "progressMethod": { "type": "string", "enum": ["tasks", "milestones"] },
+        "progressPercent": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "targetDate": { "type": "string", "maxLength": 40 },
+        "agreedPrice": { "type": "number" },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "clientEmail": { "type": "string", "maxLength": 200 },
+        "clientPhone": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "clientName", "name", "division", "scope", "status", "progressMethod", "progressPercent", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "Milestone": {
+      "title": "Milestone",
+      "description": "Project milestone under a parent project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "stage": { "type": "string", "enum": ["Discover", "Plan", "Design", "Develop", "Launch", "Grow"] },
+        "targetDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"] },
+        "order": { "type": "number" },
+        "completionNotes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "clientId", "title", "stage", "targetDate", "status", "order", "updatedAt"]
+    },
+    "Approval": {
+      "title": "Approval",
+      "description": "Client deliverable approval or revision request.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "deliverableType": { "type": "string", "maxLength": 80 },
+        "version": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Revision Requested", "Rejected"] },
+        "clientComment": { "type": "string", "maxLength": 1500 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "clientId", "title", "deliverableType", "version", "status", "createdAt", "updatedAt"]
+    },
+    "ProjectMessage": {
+      "title": "ProjectMessage",
+      "description": "Project-specific message with visibility separation.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderRole": { "type": "string", "maxLength": 40 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "visibility": { "type": "string", "enum": ["client", "internal"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "clientId", "senderUid", "senderName", "senderRole", "content", "visibility", "createdAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Commercial quotation with INR/tax support and status lifecycle.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "quoteNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 160 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "subtotal": { "type": "number" },
+        "taxRatePercent": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "gstApplicable": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Viewed", "Accepted", "Rejected", "Expired"] },
+        "issueDate": { "type": "string", "maxLength": 40 },
+        "expiryDate": { "type": "string", "maxLength": 40 },
+        "terms": { "type": "string", "maxLength": 2000 },
+        "acceptedVersion": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "quoteNumber", "title", "currency", "subtotal", "totalAmount", "status", "issueDate", "expiryDate", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Client billing invoice with configurable GST and payment status.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 160 },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "subtotal": { "type": "number" },
+        "taxRatePercent": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Draft", "Issued", "Partially Paid", "Paid", "Overdue", "Cancelled", "Refunded"] },
+        "issueDate": { "type": "string", "maxLength": 40 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "invoiceNumber", "title", "currency", "subtotal", "totalAmount", "paidAmount", "status", "issueDate", "dueDate", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Recorded payment transaction linked to an invoice and client.",
+      "type": "object",
+      "properties": {
+        "invoiceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR", "USD", "EUR", "GBP"] },
+        "method": { "type": "string", "enum": ["Razorpay", "Bank Transfer", "UPI", "Cheque"] },
+        "gatewayReference": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Verified", "Pending", "Refunded"] },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceId", "clientId", "amount", "currency", "method", "status", "paidAt", "createdAt"]
+    },
+    "SupportRequest": {
+      "title": "SupportRequest",
+      "description": "Client support ticket.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "category", "subject", "description", "status", "createdAt", "updatedAt"]
+    },
+    "CmsContent": {
+      "title": "CmsContent",
+      "description": "Admin-managed public website content block.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "section": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 500 },
+        "body": { "type": "string", "maxLength": 20000 },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "section", "title", "published", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and operational audit trail entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 120 },
+        "entity": { "type": "string", "maxLength": 80 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "outcome": { "type": "string", "enum": ["success", "denied", "error"] },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "entity", "entityId", "outcome", "createdAt"]
+    },
+    "ServiceDivision": {
+      "title": "ServiceDivision",
+      "description": "Admin-managed GrowMore service division/category with capabilities and FAQs.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "index": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "accentHex": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "accentLabel": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "image": { "type": "string", "maxLength": 250000 },
+        "startingPriceLabel": { "type": "string", "maxLength": 60 },
+        "shortDesc": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "problemStatement": { "type": "string", "maxLength": 1200 },
+        "services": { "type": "array", "description": "Bounded list of service offerings (<=25)" },
+        "deliverables": { "type": "array", "description": "Bounded list of deliverables (<=25)" },
+        "suitableFor": { "type": "array", "description": "Bounded list of target audiences (<=15)" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "index", "name", "accentHex", "accentLabel", "shortDesc", "services", "published", "updatedBy", "updatedAt"]
+    },
+    "ServiceItem": {
+      "title": "ServiceItem",
+      "description": "Individual service card under a core category with INR price range, timeline, cover image, and deliverables.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "categorySlug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "categoryName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "shortDesc": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "priceRange": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "timeline": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "image": { "type": "string", "maxLength": 250000 },
+        "features": { "type": "array", "description": "Bounded list of features (<=15)" },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "categorySlug", "categoryName", "title", "shortDesc", "priceRange", "timeline", "features", "order", "published", "updatedBy", "updatedAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Public website global settings controlled live from CMS.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 250000 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "heroEyebrow": { "type": "string", "maxLength": 200 },
+        "heroTitle": { "type": "string", "maxLength": 200 },
+        "heroSubtitle": { "type": "string", "maxLength": 1000 },
+        "heroDescription": { "type": "string", "maxLength": 1000 },
+        "heroCtaLabel": { "type": "string", "maxLength": 120 },
+        "heroImageUrl": { "type": "string", "maxLength": 250000 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "officeAddress": { "type": "string", "maxLength": 300 },
+        "consultationHours": { "type": "string", "maxLength": 120 },
+        "socialLinks": {
+          "type": "object",
+          "properties": {
+            "linkedin": { "type": "string", "maxLength": 300 },
+            "instagram": { "type": "string", "maxLength": 300 },
+            "youtube": { "type": "string", "maxLength": 300 },
+            "x": { "type": "string", "maxLength": 300 }
+          }
+        },
+        "footerAbout": { "type": "string", "maxLength": 800 },
+        "footerLocationLabel": { "type": "string", "maxLength": 200 },
+        "footerCopyright": { "type": "string", "maxLength": 200 },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "tagline", "heroTitle", "contactEmail", "whatsappNumber", "published", "updatedBy", "updatedAt"]
+    },
+    "AdminPreference": {
+      "title": "AdminPreference",
+      "description": "Private admin-only notification recipient settings.",
+      "type": "object",
+      "properties": {
+        "adminNotificationEmail": { "type": "string", "maxLength": 200 },
+        "adminWhatsappNumber": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminNotificationEmail", "adminWhatsappNumber", "updatedBy", "updatedAt"]
+    },
+    "PortfolioItem": {
+      "title": "PortfolioItem",
+      "description": "Admin-managed portfolio case study.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "divisionSlug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "clientLabel": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 80 },
+        "year": { "type": "string", "maxLength": 10 },
+        "isConceptSample": { "type": "boolean" },
+        "image": { "type": "string", "maxLength": 250000 },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "tools": { "type": "array", "description": "Bounded list of tools (<=15)" },
+        "challenge": { "type": "string", "maxLength": 1500 },
+        "approach": { "type": "string", "maxLength": 1500 },
+        "solution": { "type": "string", "maxLength": 1500 },
+        "deliverables": { "type": "array", "description": "Bounded list of deliverables (<=15)" },
+        "outcomes": { "type": "array", "description": "Bounded list of outcomes (<=15)" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "title", "category", "divisionSlug", "summary", "published", "updatedBy", "updatedAt"]
+    },
+    "PricingPackage": {
+      "title": "PricingPackage",
+      "description": "Admin-managed pricing tier / package card.",
+      "type": "object",
+      "properties": {
+        "tier": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "audience": { "type": "string", "maxLength": 160 },
+        "priceLabel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "cadence": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "highlights": { "type": "array", "description": "Bounded list of highlights (<=15)" },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tier", "priceLabel", "summary", "highlights", "order", "published", "updatedBy", "updatedAt"]
+    },
+    "CatalogFaq": {
+      "title": "CatalogFaq",
+      "description": "Admin-managed FAQ entry.",
+      "type": "object",
+      "properties": {
+        "q": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "a": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["q", "a", "order", "published", "updatedBy", "updatedAt"]
+    },
+    "CatalogIndustry": {
+      "title": "CatalogIndustry",
+      "description": "Admin-managed industry vertical card.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "focus": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "focus", "summary", "order", "published", "updatedBy", "updatedAt"]
+    },
+    "InsightPost": {
+      "title": "InsightPost",
+      "description": "Admin-managed insights & resources guide.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "readTime": { "type": "string", "maxLength": 40 },
+        "publishedDate": { "type": "string", "maxLength": 40 },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "body": { "type": "string", "minLength": 10, "maxLength": 8000 },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "title", "category", "summary", "body", "published", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminAccess" },
+      "description": "Admin and staff allowlist entries."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Non-PII user identity profile."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner/Admin-only isolated PII profile."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Project inquiry leads."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Client delivery projects."
+    },
+    "/projects/{projectId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/Milestone" },
+      "description": "Project milestones."
+    },
+    "/projects/{projectId}/approvals/{approvalId}": {
+      "schema": { "$ref": "#/entities/Approval" },
+      "description": "Deliverable approval records."
+    },
+    "/projects/{projectId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ProjectMessage" },
+      "description": "Project messages with client vs internal visibility."
+    },
+    "/quotations/{quotationId}": {
+      "schema": { "$ref": "#/entities/Quotation" },
+      "description": "Commercial quotations."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Client invoices."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Verified payment records."
+    },
+    "/supportRequests/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportRequest" },
+      "description": "Client support requests."
+    },
+    "/cmsContent/{docId}": {
+      "schema": { "$ref": "#/entities/CmsContent" },
+      "description": "Admin-managed CMS website content."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational and security audit logs."
+    },
+    "/serviceDivisions/{divisionId}": {
+      "schema": { "$ref": "#/entities/ServiceDivision" },
+      "description": "Admin-managed GrowMore service categories."
+    },
+    "/serviceItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ServiceItem" },
+      "description": "Admin-managed individual service offerings with cover images, INR price ranges, and timelines."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Public website global settings editable live from CMS."
+    },
+    "/adminPreferences/{prefId}": {
+      "schema": { "$ref": "#/entities/AdminPreference" },
+      "description": "Private admin notification recipients."
+    },
+    "/portfolioItems/{itemId}": {
+      "schema": { "$ref": "#/entities/PortfolioItem" },
+      "description": "Admin-managed portfolio case studies."
+    },
+    "/pricingPackages/{packageId}": {
+      "schema": { "$ref": "#/entities/PricingPackage" },
+      "description": "Admin-managed pricing packages."
+    },
+    "/catalogFaqs/{faqId}": {
+      "schema": { "$ref": "#/entities/CatalogFaq" },
+      "description": "Admin-managed FAQs."
+    },
+    "/catalogIndustries/{industryId}": {
+      "schema": { "$ref": "#/entities/CatalogIndustry" },
+      "description": "Admin-managed industry verticals."
+    },
+    "/insightsPosts/{postId}": {
+      "schema": { "$ref": "#/entities/InsightPost" },
+      "description": "Admin-managed insights and guide articles."
+    }
+  }
+}
