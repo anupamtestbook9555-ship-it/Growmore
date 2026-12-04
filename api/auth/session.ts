@@ -25,18 +25,11 @@ function getFirebaseProjectId(): string {
   return process.env.FIREBASE_PROJECT_ID?.trim() || 'vibrant-analyzer-m67m6';
 }
 
-function resolveRole(email: string, _emailVerified: boolean): 'SUPER_ADMIN' | 'ADMIN' | 'CLIENT' {
-  if (!email) return 'CLIENT';
+function resolveRole(email: string, emailVerified: boolean): 'SUPER_ADMIN' | 'CLIENT' {
+  if (!email || !emailVerified) return 'CLIENT';
   const normalized = normalizeEmail(email);
   if (normalized === normalizeEmail(SUPER_ADMIN_EMAIL)) {
     return 'SUPER_ADMIN';
-  }
-  const allowlist = (process.env.ADMIN_EMAIL_ALLOWLIST || '')
-    .split(',')
-    .map(normalizeEmail)
-    .filter(Boolean);
-  if (allowlist.includes(normalized)) {
-    return 'ADMIN';
   }
   return 'CLIENT';
 }
@@ -75,7 +68,7 @@ export default async function handler(req: any, res: any) {
     }
 
     const role = resolveRole(email, emailVerified);
-    const destination = role === 'SUPER_ADMIN' || role === 'ADMIN' ? '/admin/dashboard' : '/';
+    const destination = role === 'SUPER_ADMIN' ? '/admin/dashboard' : '/';
 
     res.status(200).json({
       uid,

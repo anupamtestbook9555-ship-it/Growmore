@@ -294,7 +294,7 @@ async function verifyFirebaseToken(token: string): Promise<VerifiedAuthUser> {
 
   const role = resolveRoleFromAllowlist(
     email,
-    emailVerified || email === normalizeEmail(SUPER_ADMIN_EMAIL),
+    emailVerified,
     getAdminAllowlist(),
     SUPER_ADMIN_EMAIL
   );

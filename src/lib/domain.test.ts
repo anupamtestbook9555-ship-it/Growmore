@@ -31,9 +31,13 @@ test('normalizeEmail trims whitespace and lowercases consistently', () => {
   assert.equal(normalizeEmail('  AnupamTestbook9555@Gmail.COM  '), 'anupamtestbook9555@gmail.com');
 });
 
-test('resolveRoleFromAllowlist enforces verified emails and server-controlled roles', () => {
+test('resolveRoleFromAllowlist enforces strict single verified super-admin whitelist', () => {
   assert.equal(
     resolveRoleFromAllowlist('anupamtestbook9555@gmail.com', true, []),
+    'SUPER_ADMIN'
+  );
+  assert.equal(
+    resolveRoleFromAllowlist('ANUPAMTESTBOOK9555@GMAIL.COM', true, []),
     'SUPER_ADMIN'
   );
   assert.equal(
@@ -42,7 +46,7 @@ test('resolveRoleFromAllowlist enforces verified emails and server-controlled ro
   );
   assert.equal(
     resolveRoleFromAllowlist('ops@growmore.in', true, ['ops@growmore.in']),
-    'ADMIN'
+    'CLIENT'
   );
   assert.equal(
     resolveRoleFromAllowlist('visitor@company.com', true, ['ops@growmore.in']),
@@ -411,71 +415,48 @@ test('safeReadJsonResponse safely avoids SyntaxError when Vercel returns HTML fa
 });
 
 import {
-  canRemoveAdmin,
-  mapLoginErrorMessage,
-  newAdminSchema,
+  ADMIN_ACCESS_DENIED_MESSAGE,
+  isAllowedAdminEmail,
+  mapGoogleLoginErrorMessage,
   resolveVerifiedAdminRole,
 } from './domain';
 
-test('mapLoginErrorMessage returns generic errors without exposing Firebase internals', () => {
-  const err1 = mapLoginErrorMessage({ code: 'auth/invalid-credential' });
-  const err2 = mapLoginErrorMessage({ code: 'auth/user-not-found' });
-  const err3 = mapLoginErrorMessage({ code: 'auth/unauthorized-domain' });
-  const err4 = mapLoginErrorMessage({ code: 'auth/unauthorized-admin' });
+test('isAllowedAdminEmail matches only verified anupamtestbook9555@gmail.com case-insensitively', () => {
+  assert.equal(isAllowedAdminEmail('anupamtestbook9555@gmail.com', true), true);
+  assert.equal(isAllowedAdminEmail('  ANUPAMTESTBOOK9555@Gmail.com ', true), true);
+  assert.equal(isAllowedAdminEmail('anupamtestbook9555@gmail.com', false), false);
+  assert.equal(isAllowedAdminEmail('other@gmail.com', true), false);
+  assert.equal(isAllowedAdminEmail('', true), false);
+});
 
-  for (const msg of [err1, err2, err3, err4]) {
-    assert.equal(msg, 'Invalid email or password');
+test('mapGoogleLoginErrorMessage returns exact access denied message and hides internals', () => {
+  const denied = mapGoogleLoginErrorMessage({ code: 'auth/unauthorized-admin' });
+  assert.equal(denied, ADMIN_ACCESS_DENIED_MESSAGE);
+  assert.equal(
+    denied,
+    'Access Denied: This Google account is not authorized to access the Admin Panel.'
+  );
+
+  const cancelled = mapGoogleLoginErrorMessage({ code: 'auth/popup-closed-by-user' });
+  assert.ok(cancelled.toLowerCase().includes('cancelled'));
+
+  const blocked = mapGoogleLoginErrorMessage({ code: 'auth/popup-blocked' });
+  assert.ok(blocked.toLowerCase().includes('pop-up'));
+
+  const rateLimited = mapGoogleLoginErrorMessage({ code: 'auth/too-many-requests' });
+  assert.ok(rateLimited.includes('Too many'));
+
+  for (const msg of [denied, cancelled, blocked, rateLimited]) {
     assert.equal(/firebase|auth\/|console\.firebase/i.test(msg), false);
   }
-
-  assert.ok(mapLoginErrorMessage({ code: 'auth/too-many-requests' }).includes('Too many'));
 });
 
-test('canRemoveAdmin prevents deleting self or primary super admin', () => {
-  assert.equal(
-    canRemoveAdmin(
-      { uid: 'u1', email: 'anupamtestbook9555@gmail.com' },
-      { uid: 'u1', email: 'anupamtestbook9555@gmail.com' }
-    ),
-    false
-  );
-  assert.equal(
-    canRemoveAdmin(
-      { uid: 'u1', email: 'ANUPAMTESTBOOK9555@gmail.com' },
-      { uid: 'u2', email: 'ops@gmail.com' }
-    ),
-    false
-  );
-  assert.equal(
-    canRemoveAdmin(
-      { uid: 'u2', email: 'ops@gmail.com' },
-      { uid: 'u2', email: 'ops@gmail.com' }
-    ),
-    false
-  );
-  assert.equal(
-    canRemoveAdmin(
-      { uid: 'u3', email: 'teammate@gmail.com' },
-      { uid: 'u1', email: 'anupamtestbook9555@gmail.com' }
-    ),
-    true
-  );
-});
-
-test('resolveVerifiedAdminRole validates active admin records, unverified super admin, and blocks unauthorized accounts', () => {
+test('resolveVerifiedAdminRole grants SUPER_ADMIN solely to verified anupamtestbook9555@gmail.com', () => {
   assert.equal(
     resolveVerifiedAdminRole({
-      email: 'newadmin@gmail.com',
-      emailVerified: false,
-      adminDoc: { role: 'ADMIN', status: 'active' },
-    }),
-    'ADMIN'
-  );
-  assert.equal(
-    resolveVerifiedAdminRole({
-      email: 'revoked@gmail.com',
+      email: 'other@gmail.com',
       emailVerified: true,
-      adminDoc: { role: 'ADMIN', status: 'suspended' },
+      adminDoc: { role: 'ADMIN', status: 'active' },
     }),
     'CLIENT'
   );
@@ -493,33 +474,14 @@ test('resolveVerifiedAdminRole validates active admin records, unverified super 
       emailVerified: false,
       adminDoc: null,
     }),
-    'SUPER_ADMIN'
+    'CLIENT'
   );
   assert.equal(
     resolveVerifiedAdminRole({
-      email: 'anupamtestbook9555@gmail.com',
+      email: 'ANUPAMTESTBOOK9555@gmail.com',
       emailVerified: true,
       adminDoc: null,
     }),
     'SUPER_ADMIN'
   );
 });
-
-test('newAdminSchema validates admin email and minimum 6-character password', () => {
-  assert.equal(
-    newAdminSchema.safeParse({ email: 'bad-email', password: 'password123', role: 'ADMIN' }).success,
-    false
-  );
-  assert.equal(
-    newAdminSchema.safeParse({ email: 'admin2@gmail.com', password: '123', role: 'ADMIN' }).success,
-    false
-  );
-  assert.equal(
-    newAdminSchema.safeParse({ email: 'admin2@gmail.com', password: 'StrongPassword123', role: 'ADMIN' }).success,
-    true
-  );
-});
-
-
-
-

@@ -64,7 +64,7 @@ function AppRouter() {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
-  if (currentPath === '/admin/dashboard') {
+  if (currentPath === '/admin' || currentPath.startsWith('/admin/')) {
     return <AdminDashboard onNavigate={navigate} />;
   }
 

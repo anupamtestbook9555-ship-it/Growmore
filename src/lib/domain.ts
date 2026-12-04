@@ -286,19 +286,13 @@ export function resolveQuotationPreselect<
 export function resolveRoleFromAllowlist(
   email: string | undefined | null,
   emailVerified: boolean,
-  allowlistEmails: string[],
+  _allowlistEmails: string[] = [],
   superAdminEmail = 'anupamtestbook9555@gmail.com'
 ): UserRole {
-  if (!email || !emailVerified) return 'CLIENT';
-  const normalized = normalizeEmail(email);
-  if (normalized === normalizeEmail(superAdminEmail)) {
-    return 'SUPER_ADMIN';
+  if (!isAllowedAdminEmail(email, emailVerified, superAdminEmail)) {
+    return 'CLIENT';
   }
-  const normalizedAllowlist = allowlistEmails.map(normalizeEmail).filter(Boolean);
-  if (normalizedAllowlist.includes(normalized)) {
-    return 'ADMIN';
-  }
-  return 'CLIENT';
+  return 'SUPER_ADMIN';
 }
 
 export function classifySessionVerificationResponse(
@@ -712,17 +706,19 @@ export async function safeReadJsonResponse<T = any>(
 }
 
 export const SUPER_ADMIN_EMAIL = 'anupamtestbook9555@gmail.com';
+export const ADMIN_ACCESS_DENIED_MESSAGE =
+  'Access Denied: This Google account is not authorized to access the Admin Panel.';
 
-export const newAdminSchema = z.object({
-  email: z.string().trim().email('Please enter a valid admin email address.').max(200),
-  password: z
-    .string()
-    .min(6, 'Password must be at least 6 characters long.')
-    .max(128, 'Password must be 128 characters or fewer.'),
-  role: z.enum(['ADMIN', 'SUPER_ADMIN']).default('ADMIN'),
-});
+export function isAllowedAdminEmail(
+  email: string | undefined | null,
+  emailVerified = true,
+  superAdminEmail = SUPER_ADMIN_EMAIL
+): boolean {
+  if (!email || !emailVerified) return false;
+  return normalizeEmail(email) === normalizeEmail(superAdminEmail);
+}
 
-export function mapLoginErrorMessage(error: unknown): string {
+export function mapGoogleLoginErrorMessage(error: unknown): string {
   const rawCode =
     typeof error === 'object' && error !== null && 'code' in error && typeof (error as any).code === 'string'
       ? (error as any).code.trim().toLowerCase()
@@ -737,47 +733,41 @@ export function mapLoginErrorMessage(error: unknown): string {
   const code =
     rawCode ||
     rawMsg.match(/\(?(auth\/[a-z0-9-]+)\)?/i)?.[1]?.toLowerCase() ||
-    '';
+    (/disallowed_useragent/i.test(rawMsg) ? 'auth/disallowed-useragent' : '');
 
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found' ||
-    code === 'auth/invalid-email' ||
-    code === 'auth/user-disabled' ||
-    code === 'auth/unauthorized-admin'
-  ) {
-    return 'Invalid email or password';
+  if (code === 'auth/unauthorized-admin') {
+    return ADMIN_ACCESS_DENIED_MESSAGE;
   }
 
-  if (code === 'auth/weak-password') {
-    return 'Password must be at least 6 characters long.';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Google sign-in was cancelled. Please try again.';
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up was blocked by your browser. Please allow pop-ups and try again.';
+  }
+
+  if (code === 'auth/disallowed-useragent') {
+    return 'Google blocks sign-in inside in-app browsers. Please open this page in Chrome or Safari to sign in.';
+  }
+
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return 'Google sign-in is not supported in this embedded browser view. Open this page in Chrome or Safari.';
   }
 
   if (code === 'auth/too-many-requests') {
-    return 'Too many failed sign-in attempts. Please wait a moment and try again.';
+    return 'Too many sign-in attempts. Please wait a moment and try again.';
   }
 
   if (code === 'auth/network-request-failed') {
-    return 'Network connection error. Please check your connection and try again.';
+    return 'Network error while contacting Google Sign-In. Please check your connection and try again.';
   }
 
-  return 'Invalid email or password';
+  return 'Unable to sign in with Google right now. Please try again.';
 }
 
-export function canRemoveAdmin(
-  target: { uid: string; email: string },
-  currentUser: { uid: string; email: string },
-  primarySuperAdminEmail = SUPER_ADMIN_EMAIL
-): boolean {
-  if (!target.uid || !currentUser.uid) return false;
-  if (target.uid === currentUser.uid) return false;
-  const targetEmail = normalizeEmail(target.email || '');
-  const currentEmail = normalizeEmail(currentUser.email || '');
-  const superEmail = normalizeEmail(primarySuperAdminEmail);
-  if (targetEmail && currentEmail && targetEmail === currentEmail) return false;
-  if (targetEmail && superEmail && targetEmail === superEmail) return false;
-  return true;
+export function mapLoginErrorMessage(error: unknown): string {
+  return mapGoogleLoginErrorMessage(error);
 }
 
 export function resolveVerifiedAdminRole(params: {
@@ -787,32 +777,15 @@ export function resolveVerifiedAdminRole(params: {
   allowlistEmails?: string[];
   superAdminEmail?: string;
 }): UserRole {
-  const cleanEmail = normalizeEmail(params.email || '');
-  const cleanSuper = normalizeEmail(params.superAdminEmail || SUPER_ADMIN_EMAIL);
-
-  if (cleanEmail && cleanSuper && cleanEmail === cleanSuper) {
+  if (
+    isAllowedAdminEmail(
+      params.email,
+      params.emailVerified,
+      params.superAdminEmail || SUPER_ADMIN_EMAIL
+    )
+  ) {
     return 'SUPER_ADMIN';
   }
-
-  if (params.adminDoc) {
-    if (
-      params.adminDoc.status === 'active' &&
-      (params.adminDoc.role === 'SUPER_ADMIN' ||
-        params.adminDoc.role === 'ADMIN' ||
-        params.adminDoc.role === 'TEAM_MEMBER')
-    ) {
-      return params.adminDoc.role;
-    }
-    return 'CLIENT';
-  }
-
-  if (cleanEmail && Array.isArray(params.allowlistEmails)) {
-    const normalizedAllowlist = params.allowlistEmails.map(normalizeEmail).filter(Boolean);
-    if (normalizedAllowlist.includes(cleanEmail)) {
-      return 'ADMIN';
-    }
-  }
-
   return 'CLIENT';
 }
 

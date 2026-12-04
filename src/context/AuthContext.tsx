@@ -1,24 +1,21 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
 import {
   auth,
   connectGoogleWorkspaceScopes,
-  db,
-  emailPasswordSignIn,
   ensureAuthPersistence,
   firebaseLogout,
+  googleSignIn,
+  resolveFirebaseRedirectSignIn,
   subscribeToAuth,
   testFirestoreConnection,
 } from '../lib/firebase';
 import {
-  classifySessionVerificationResponse,
-  isPrivilegedRole,
-  mapLoginErrorMessage,
+  ADMIN_ACCESS_DENIED_MESSAGE,
+  isAllowedAdminEmail,
+  mapGoogleLoginErrorMessage,
   normalizeEmail,
   resolveAccountDestination,
-  resolveVerifiedAdminRole,
-  SUPER_ADMIN_EMAIL,
   UserRole,
 } from '../lib/domain';
 import {
@@ -42,7 +39,7 @@ interface AuthContextValue {
   workspaceToken: string | null;
   loading: boolean;
   authError: string | null;
-  signInWithEmail: (email: string, password: string) => Promise<VerifiedSessionUser | null>;
+  signInWithGoogle: () => Promise<VerifiedSessionUser | null>;
   connectWorkspace: () => Promise<string>;
   getIdToken: () => Promise<string | null>;
   logout: () => Promise<void>;
@@ -51,62 +48,16 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-async function resolveVerifiedSessionUser(user: User): Promise<VerifiedSessionUser> {
-  const fallbackEmail = normalizeEmail(user.email || '');
-  const fallbackDisplayName = user.displayName || fallbackEmail.split('@')[0] || 'Admin';
-
-  // 1. Check cloud Firestore /admins/{uid} record first (real-time Manage Admins source of truth)
-  let adminDocData: { role?: string; status?: string } | null = null;
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      const data = adminSnap.data();
-      adminDocData = {
-        role: typeof data?.role === 'string' ? data.role : undefined,
-        status: typeof data?.status === 'string' ? data.status : undefined,
-      };
-    }
-  } catch {
-    // Fall through to allowlist/backend verification if admin doc lookup is unavailable
-  }
-
-  let resolvedRole: UserRole = resolveVerifiedAdminRole({
-    email: fallbackEmail,
-    emailVerified: Boolean(user.emailVerified),
-    adminDoc: adminDocData,
-    superAdminEmail: SUPER_ADMIN_EMAIL,
-  });
-
-  // 2. If not yet in Firestore /admins/{uid} and not bootstrapped super admin, check optional backend session allowlist
-  if (!isPrivilegedRole(resolvedRole) && !adminDocData) {
-    try {
-      const idToken = await user.getIdToken();
-      const res = await fetch('/api/auth/session', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      const outcome = classifySessionVerificationResponse(
-        res.status,
-        res.headers.get('content-type')
-      );
-      if (outcome === 'ok') {
-        const data = await res.json();
-        const serverRole = data.role as UserRole;
-        if (isPrivilegedRole(serverRole)) {
-          resolvedRole = serverRole;
-        }
-      }
-    } catch {
-      // Static hosting (e.g. Vercel without serverless env) relies solely on Firebase Auth + Firestore
-    }
-  }
-
+function buildAuthorizedAdminSession(user: User): VerifiedSessionUser {
+  const email = normalizeEmail(user.email || '');
+  const displayName = user.displayName || email.split('@')[0] || 'Admin';
   return {
     uid: user.uid,
-    email: fallbackEmail,
-    displayName: fallbackDisplayName,
+    email,
+    displayName,
     emailVerified: Boolean(user.emailVerified),
-    role: resolvedRole,
-    destination: resolveAccountDestination(resolvedRole),
+    role: 'SUPER_ADMIN',
+    destination: resolveAccountDestination('SUPER_ADMIN'),
   };
 }
 
@@ -126,19 +77,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const work = (async () => {
-      const verified = await resolveVerifiedSessionUser(user);
-      if (!isPrivilegedRole(verified.role)) {
-        return verified;
-      }
-
+      const verified = buildAuthorizedAdminSession(user);
       setSessionUser(verified);
 
-      if (verified.role === 'SUPER_ADMIN') {
-        try {
-          await ensureBootstrappedAdminRecord(verified.uid, verified.email);
-        } catch (adminErr) {
-          console.warn('Non-fatal super-admin record sync warning:', adminErr);
-        }
+      try {
+        await ensureBootstrappedAdminRecord(verified.uid, verified.email);
+      } catch (adminErr) {
+        console.warn('Non-fatal super-admin record sync warning:', adminErr);
       }
 
       try {
@@ -152,12 +97,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.warn('Non-fatal profile sync warning:', syncErr);
       }
 
-      if (verified.role === 'SUPER_ADMIN') {
-        try {
-          await seedDemoWorkspaceIfEmpty(verified.uid, verified.email);
-        } catch (seedErr) {
-          console.warn('Non-fatal demo seed warning:', seedErr);
-        }
+      try {
+        await seedDemoWorkspaceIfEmpty(verified.uid, verified.email);
+      } catch (seedErr) {
+        console.warn('Non-fatal demo seed warning:', seedErr);
       }
 
       return verified;
@@ -176,6 +119,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void testFirestoreConnection();
     void ensureAuthPersistence();
 
+    resolveFirebaseRedirectSignIn()
+      .then(async (redirectResult) => {
+        if (!mounted || !redirectResult?.user) return;
+        const { user, accessToken } = redirectResult;
+        if (accessToken) {
+          setWorkspaceToken(accessToken);
+        }
+        if (!isAllowedAdminEmail(user.email, Boolean(user.emailVerified))) {
+          await firebaseLogout();
+          if (mounted) {
+            setFirebaseUser(null);
+            setSessionUser(null);
+            setAuthError(ADMIN_ACCESS_DENIED_MESSAGE);
+          }
+        }
+      })
+      .catch((err) => {
+        if (mounted) {
+          setAuthError(mapGoogleLoginErrorMessage(err));
+        }
+      });
+
     const unsub = subscribeToAuth(async (user, token) => {
       if (!mounted) return;
       setWorkspaceToken(token);
@@ -187,20 +152,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      try {
-        const verified = await verifyAndSyncUser(user);
-        if (!mounted) return;
-
-        if (!isPrivilegedRole(verified.role)) {
-          // Enforce admin-only access: reject & sign out non-admin or revoked accounts
-          await firebaseLogout();
-          if (mounted) {
-            setFirebaseUser(null);
-            setSessionUser(null);
-          }
-          return;
+      if (!isAllowedAdminEmail(user.email, Boolean(user.emailVerified))) {
+        await firebaseLogout();
+        if (mounted) {
+          setFirebaseUser(null);
+          setSessionUser(null);
+          setAuthError(ADMIN_ACCESS_DENIED_MESSAGE);
+          setLoading(false);
         }
+        return;
+      }
 
+      try {
+        await verifyAndSyncUser(user);
+        if (!mounted) return;
         setFirebaseUser(user);
       } catch (err) {
         console.warn('Admin session check warning:', err);
@@ -221,29 +186,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [verifyAndSyncUser]);
 
-  const signInWithEmail = async (
-    email: string,
-    password: string
-  ): Promise<VerifiedSessionUser | null> => {
+  const signInWithGoogle = async (): Promise<VerifiedSessionUser | null> => {
     setAuthError(null);
     setLoading(true);
     try {
-      const user = await emailPasswordSignIn(email, password);
-      const verified = await verifyAndSyncUser(user);
-
-      if (!isPrivilegedRole(verified.role)) {
-        await firebaseLogout();
-        setFirebaseUser(null);
-        setSessionUser(null);
-        setAuthError(mapLoginErrorMessage({ code: 'auth/unauthorized-admin' }));
+      const result = await googleSignIn(false);
+      if (result.redirected || !result.user) {
         return null;
       }
 
+      const user = result.user;
+      if (!isAllowedAdminEmail(user.email, Boolean(user.emailVerified))) {
+        await firebaseLogout();
+        setFirebaseUser(null);
+        setSessionUser(null);
+        setAuthError(ADMIN_ACCESS_DENIED_MESSAGE);
+        return null;
+      }
+
+      const verified = await verifyAndSyncUser(user);
       setFirebaseUser(user);
       setSessionUser(verified);
       return verified;
     } catch (err: any) {
-      setAuthError(mapLoginErrorMessage(err));
+      setAuthError(mapGoogleLoginErrorMessage(err));
       return null;
     } finally {
       setLoading(false);
@@ -276,7 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         workspaceToken,
         loading,
         authError,
-        signInWithEmail,
+        signInWithGoogle,
         connectWorkspace,
         getIdToken,
         logout,

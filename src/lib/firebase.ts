@@ -1,16 +1,13 @@
-import { getApps, initializeApp } from 'firebase/app';
+import { initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   browserSessionPersistence,
-  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   indexedDBLocalPersistence,
-  inMemoryPersistence,
   onAuthStateChanged,
   setPersistence,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   User,
@@ -20,9 +17,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import {
   detectInAppBrowser,
   formatAuthErrorDetails,
-  normalizeEmail,
   shouldFallbackToRedirect,
-  SUPER_ADMIN_EMAIL,
 } from './domain';
 
 const clientEnv = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
@@ -137,94 +132,6 @@ export async function resolveFirebaseRedirectSignIn(): Promise<{
     cachedWorkspaceAccessToken = credential.accessToken;
   }
   return { user: result.user, accessToken: cachedWorkspaceAccessToken };
-}
-
-export async function emailPasswordSignIn(
-  email: string,
-  password: string
-): Promise<User> {
-  isSigningIn = true;
-  const cleanEmail = normalizeEmail(email);
-  try {
-    await ensureAuthPersistence();
-    try {
-      const result = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      return result.user;
-    } catch (signInErr: any) {
-      const code = typeof signInErr?.code === 'string' ? signInErr.code : '';
-      const isMissingOrInvalid =
-        code === 'auth/user-not-found' || code === 'auth/invalid-credential';
-
-      // Auto-provision primary Super Admin account on first login attempt if it does not exist yet
-      if (isMissingOrInvalid && cleanEmail === normalizeEmail(SUPER_ADMIN_EMAIL)) {
-        try {
-          const created = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-          return created.user;
-        } catch (createErr: any) {
-          if (createErr?.code === 'auth/email-already-in-use') {
-            throw signInErr;
-          }
-          throw createErr;
-        }
-      }
-
-      throw signInErr;
-    }
-  } finally {
-    isSigningIn = false;
-  }
-}
-
-/**
- * Provisions a Firebase Auth Email/Password user on an isolated secondary app instance
- * with in-memory persistence so the active administrator's session is never interrupted.
- */
-export async function provisionAdminAuthAccount(
-  email: string,
-  password: string
-): Promise<{ uid: string; email: string }> {
-  const appName = 'growmore-admin-provisioner';
-  const existingApp = getApps().find((a) => a.name === appName);
-  const secondaryApp = existingApp || initializeApp(resolvedFirebaseConfig, appName);
-  const secondaryAuth = getAuth(secondaryApp);
-  await setPersistence(secondaryAuth, inMemoryPersistence);
-
-  const normalizedEmail = email.trim().toLowerCase();
-  try {
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, normalizedEmail, password);
-    const uid = cred.user.uid;
-    await secondaryAuth.signOut();
-    return { uid, email: normalizedEmail };
-  } catch (err: any) {
-    if (err?.code === 'auth/email-already-in-use') {
-      try {
-        const existingCred = await signInWithEmailAndPassword(
-          secondaryAuth,
-          normalizedEmail,
-          password
-        );
-        const uid = existingCred.user.uid;
-        await secondaryAuth.signOut();
-        return { uid, email: normalizedEmail };
-      } catch {
-        throw new Error(
-          'An account with this email already exists. Enter its existing password to re-authorize admin access, or use a different email.'
-        );
-      }
-    }
-    if (err?.code === 'auth/weak-password') {
-      throw new Error('Password must be at least 6 characters long.');
-    }
-    if (err?.code === 'auth/invalid-email') {
-      throw new Error('Please enter a valid email address.');
-    }
-    if (err?.code === 'auth/operation-not-allowed') {
-      throw new Error(
-        'Email/Password sign-in is not enabled yet in Firebase Authentication.'
-      );
-    }
-    throw new Error(err?.message || 'Could not create admin authentication account.');
-  }
 }
 
 export async function googleSignIn(includeWorkspaceScopes = false): Promise<{

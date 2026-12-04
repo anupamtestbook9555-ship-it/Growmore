@@ -29,29 +29,20 @@ service cloud.firestore {
     }
 
     function isBootstrappedSuperAdmin() {
-      return isSignedIn()
+      return request.auth != null
+        && request.auth.token.email_verified == true
         && ('email' in request.auth.token)
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'anupamtestbook9555@gmail.com';
-    }
-
-    function isAdminRecordActive(uid) {
-      return exists(/databases/$(database)/documents/admins/$(uid))
-        && get(/databases/$(database)/documents/admins/$(uid)).data.status == 'active';
+        && (request.auth.token.email == 'anupamtestbook9555@gmail.com'
+          || request.auth.token.email.lower() == 'anupamtestbook9555@gmail.com');
     }
 
     function isAdmin() {
-      return isBootstrappedSuperAdmin()
-        || (isSignedIn()
-          && isAdminRecordActive(request.auth.uid)
-          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN']);
+      return isBootstrappedSuperAdmin();
     }
 
     function isTeamMember() {
-      return isAdmin()
-        || (isSignedIn()
-          && isAdminRecordActive(request.auth.uid)
-          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'TEAM_MEMBER');
+      return isAdmin();
     }
 
     function isBoundedStringList(arr, minLen, maxLen) {

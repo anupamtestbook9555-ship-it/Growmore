@@ -21,11 +21,9 @@ import {
   Plus,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
   Sun,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -41,7 +39,6 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
-  AdminAccessRecord,
   ApprovalRecord,
   AuditLogRecord,
   CmsContentRecord,
@@ -54,7 +51,6 @@ import {
   ProjectRecord,
   QuotationRecord,
   recordAuditLog,
-  subscribeAdmins,
   subscribeInvoices,
   subscribePayments,
   subscribeProjects,
@@ -73,6 +69,7 @@ import {
   formatCurrency,
   formatISTDateTime,
   formatWhatsAppUrl,
+  isAllowedAdminEmail,
   isPrivilegedRole,
   LEAD_STATUSES,
   LeadStatus,
@@ -98,7 +95,6 @@ import { useAuth } from '../context/AuthContext';
 import { useSiteCatalog } from '../context/SiteCatalogContext';
 import { ACCENT_PRESETS, useTheme } from '../context/ThemeContext';
 import { AdminCatalogManager } from '../components/AdminCatalogManager';
-import { AdminManagersPanel } from '../components/AdminManagersPanel';
 import { ConfirmationDialog } from '../components/ConfirmationDialog';
 
 interface AdminDashboardProps {
@@ -169,15 +165,21 @@ type AdminSection =
   | 'commercial'
   | 'support'
   | 'cms'
-  | 'admins'
   | 'workspace';
 
 const cleanDocId = (prefix: string) =>
   `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`.replace(/[^a-zA-Z0-9_-]/g, '-');
 
 export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
-  const { sessionUser, loading: authLoading, workspaceToken, connectWorkspace, getIdToken, logout } =
-    useAuth();
+  const {
+    firebaseUser,
+    sessionUser,
+    loading: authLoading,
+    workspaceToken,
+    connectWorkspace,
+    getIdToken,
+    logout,
+  } = useAuth();
   const { divisions, siteSettings, catalogWarning, dismissCatalogWarning } = useSiteCatalog();
   const { resolvedTheme, toggleLightDark, accent, setAccent, activePreset } = useTheme();
 
@@ -241,7 +243,6 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [supportRequests, setSupportRequests] = useState<SupportRequestRecord[]>([]);
   const [cmsEntries, setCmsEntries] = useState<CmsContentRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
-  const [adminsList, setAdminsList] = useState<AdminAccessRecord[]>([]);
 
   // Forms for Projects / Milestones / Approvals / Messages
   const [showNewProjectForm, setShowNewProjectForm] = useState(false);
@@ -327,9 +328,25 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   } | null>(null);
   const [confirmRunning, setConfirmRunning] = useState(false);
 
-  const authorized = Boolean(sessionUser && isPrivilegedRole(sessionUser.role));
-  const isSuperAdmin =
-    sessionUser?.role === 'SUPER_ADMIN' || sessionUser?.role === 'ADMIN';
+  const authorized = Boolean(
+    !authLoading &&
+      firebaseUser &&
+      sessionUser &&
+      isPrivilegedRole(sessionUser.role) &&
+      isAllowedAdminEmail(sessionUser.email, sessionUser.emailVerified)
+  );
+  const isSuperAdmin = Boolean(
+    authorized && sessionUser?.role === 'SUPER_ADMIN'
+  );
+
+  useEffect(() => {
+    if (authLoading || authorized) return;
+    if (firebaseUser) {
+      void logout().finally(() => onNavigate('/login'));
+    } else {
+      onNavigate('/login');
+    }
+  }, [authLoading, authorized, firebaseUser, logout, onNavigate]);
 
   const loadServerLeads = async () => {
     setLeadsLoading(true);
@@ -492,13 +509,6 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       )
     );
 
-    unsubs.push(
-      subscribeAdmins(
-        setAdminsList,
-        handleSyncWarn('authorized admins')
-      )
-    );
-
     if (isSuperAdmin) {
       unsubs.push(
         onSnapshot(
@@ -630,34 +640,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
 
   if (!authorized || !sessionUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101214] px-4">
-        <div className="max-w-md w-full rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#20252B] p-8 space-y-5 text-center">
-          <div className="mx-auto w-12 h-12 rounded-xl bg-red-500/10 text-red-600 dark:text-red-400 flex items-center justify-center">
-            <ShieldAlert className="w-6 h-6" />
-          </div>
-          <h1 className="font-display text-2xl font-bold">Administrator Access Required</h1>
-          <p className="text-sm text-[#4B5563] dark:text-neutral-300 leading-relaxed">
-            {sessionUser
-              ? `Signed in as ${sessionUser.email} (${sessionUser.role}). Only server-verified GrowMore administrators can access the internal Operations Hub.`
-              : 'Please sign in with an authorized GrowMore administrator account to access this workspace.'}
-          </p>
-          <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
-            <button
-              type="button"
-              onClick={() => onNavigate(sessionUser ? sessionUser.destination : '/login')}
-              className="px-5 py-2.5 rounded-lg gm-btn-primary text-sm font-semibold"
-            >
-              {sessionUser ? 'Return to Website' : 'Go to Login'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/')}
-              className="px-5 py-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm font-medium"
-            >
-              Back to Website
-            </button>
-          </div>
-        </div>
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101214] text-sm text-[#777F89]">
+        Redirecting to Admin Login...
       </div>
     );
   }
@@ -1639,7 +1623,6 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     { id: 'commercial', label: 'Quotes & Invoices', icon: <FileText className="w-4 h-4" /> },
     { id: 'support', label: 'Support Requests', icon: <HelpCircle className="w-4 h-4" /> },
     { id: 'cms', label: 'CMS & Audit Logs', icon: <Briefcase className="w-4 h-4" /> },
-    { id: 'admins', label: 'Manage Admins', icon: <Users className="w-4 h-4" /> },
     { id: 'workspace', label: 'Google Workspace', icon: <Mail className="w-4 h-4" /> },
   ];
 
@@ -3042,19 +3025,6 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               </div>
             </div>
             </div>
-          )}
-
-          {/* MANAGE ADMINS */}
-          {section === 'admins' && sessionUser && (
-            <AdminManagersPanel
-              admins={adminsList}
-              currentUser={{
-                uid: sessionUser.uid,
-                email: sessionUser.email,
-                role: sessionUser.role,
-              }}
-              onBanner={setBanner}
-            />
           )}
 
           {/* GOOGLE WORKSPACE HUB */}
