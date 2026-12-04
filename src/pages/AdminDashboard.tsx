@@ -25,6 +25,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -40,6 +41,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
+  AdminAccessRecord,
   ApprovalRecord,
   AuditLogRecord,
   CmsContentRecord,
@@ -52,6 +54,7 @@ import {
   ProjectRecord,
   QuotationRecord,
   recordAuditLog,
+  subscribeAdmins,
   subscribeInvoices,
   subscribePayments,
   subscribeProjects,
@@ -95,6 +98,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSiteCatalog } from '../context/SiteCatalogContext';
 import { ACCENT_PRESETS, useTheme } from '../context/ThemeContext';
 import { AdminCatalogManager } from '../components/AdminCatalogManager';
+import { AdminManagersPanel } from '../components/AdminManagersPanel';
 import { ConfirmationDialog } from '../components/ConfirmationDialog';
 
 interface AdminDashboardProps {
@@ -165,6 +169,7 @@ type AdminSection =
   | 'commercial'
   | 'support'
   | 'cms'
+  | 'admins'
   | 'workspace';
 
 const cleanDocId = (prefix: string) =>
@@ -236,6 +241,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [supportRequests, setSupportRequests] = useState<SupportRequestRecord[]>([]);
   const [cmsEntries, setCmsEntries] = useState<CmsContentRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [adminsList, setAdminsList] = useState<AdminAccessRecord[]>([]);
 
   // Forms for Projects / Milestones / Approvals / Messages
   const [showNewProjectForm, setShowNewProjectForm] = useState(false);
@@ -483,6 +489,13 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           }
         },
         handleSyncWarn('CMS content')
+      )
+    );
+
+    unsubs.push(
+      subscribeAdmins(
+        setAdminsList,
+        handleSyncWarn('authorized admins')
       )
     );
 
@@ -1626,6 +1639,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     { id: 'commercial', label: 'Quotes & Invoices', icon: <FileText className="w-4 h-4" /> },
     { id: 'support', label: 'Support Requests', icon: <HelpCircle className="w-4 h-4" /> },
     { id: 'cms', label: 'CMS & Audit Logs', icon: <Briefcase className="w-4 h-4" /> },
+    { id: 'admins', label: 'Manage Admins', icon: <Users className="w-4 h-4" /> },
     { id: 'workspace', label: 'Google Workspace', icon: <Mail className="w-4 h-4" /> },
   ];
 
@@ -3028,6 +3042,19 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               </div>
             </div>
             </div>
+          )}
+
+          {/* MANAGE ADMINS */}
+          {section === 'admins' && sessionUser && (
+            <AdminManagersPanel
+              admins={adminsList}
+              currentUser={{
+                uid: sessionUser.uid,
+                email: sessionUser.email,
+                role: sessionUser.role,
+              }}
+              onBanner={setBanner}
+            />
           )}
 
           {/* GOOGLE WORKSPACE HUB */}

@@ -25,8 +25,8 @@ function getFirebaseProjectId(): string {
   return process.env.FIREBASE_PROJECT_ID?.trim() || 'vibrant-analyzer-m67m6';
 }
 
-function resolveRole(email: string, emailVerified: boolean): 'SUPER_ADMIN' | 'ADMIN' | 'CLIENT' {
-  if (!email || !emailVerified) return 'CLIENT';
+function resolveRole(email: string, _emailVerified: boolean): 'SUPER_ADMIN' | 'ADMIN' | 'CLIENT' {
+  if (!email) return 'CLIENT';
   const normalized = normalizeEmail(email);
   if (normalized === normalizeEmail(SUPER_ADMIN_EMAIL)) {
     return 'SUPER_ADMIN';

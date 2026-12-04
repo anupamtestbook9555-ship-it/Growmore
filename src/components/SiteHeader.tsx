@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, LogOut, Menu, Moon, Palette, Sun, User, X } from 'lucide-react';
+import { Check, Menu, Moon, Palette, Sun, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ACCENT_PRESETS, useTheme } from '../context/ThemeContext';
 import { useSiteCatalog } from '../context/SiteCatalogContext';
@@ -13,19 +13,16 @@ interface SiteHeaderProps {
 }
 
 export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
-  const { sessionUser, logout } = useAuth();
+  const { sessionUser } = useAuth();
   const { resolvedTheme, toggleLightDark, accent, setAccent, activePreset } = useTheme();
   const { siteSettings } = useSiteCatalog();
   const logoSrc = siteSettings.logoUrl ? sanitizeMediaUrl(siteSettings.logoUrl, '') : '';
   const brandName = siteSettings.companyName || 'GrowMore';
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const paletteRef = useRef<HTMLDivElement | null>(null);
-  const profileRef = useRef<HTMLDivElement | null>(null);
 
   const isStaffAdmin = Boolean(sessionUser && isPrivilegedRole(sessionUser.role));
-  const isRegularClient = Boolean(sessionUser && !isStaffAdmin);
 
   const baseNavItems = [
     { label: 'Services', href: '/services' },
@@ -45,19 +42,15 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
     : baseNavItems;
 
   useEffect(() => {
-    if (!paletteOpen && !profileOpen) return;
+    if (!paletteOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (paletteRef.current && !paletteRef.current.contains(e.target as Node)) {
         setPaletteOpen(false);
-      }
-      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
-        setProfileOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPaletteOpen(false);
-        setProfileOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -66,21 +59,13 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [paletteOpen, profileOpen]);
+  }, [paletteOpen]);
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
     setMobileOpen(false);
     setPaletteOpen(false);
-    setProfileOpen(false);
     onNavigate(href);
-  };
-
-  const handleSignOut = async () => {
-    setProfileOpen(false);
-    setMobileOpen(false);
-    await logout();
-    onNavigate('/');
   };
 
   return (
@@ -144,52 +129,6 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
             );
           })}
 
-          {isRegularClient && sessionUser && (
-            <div className="relative shrink-0" ref={profileRef}>
-              <button
-                type="button"
-                onClick={() => setProfileOpen((p) => !p)}
-                aria-haspopup="menu"
-                aria-expanded={profileOpen}
-                data-testid="client-account-menu-toggle"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-neutral-200/90 dark:border-neutral-700/90 bg-white/75 dark:bg-[#20252B]/75 text-[#101214] dark:text-white text-xs font-medium hover:bg-white dark:hover:bg-[#20252B] transition-colors whitespace-nowrap shrink-0"
-              >
-                <User className="w-3.5 h-3.5 gm-accent-text shrink-0" />
-                <span className="max-w-[110px] truncate">{sessionUser.email}</span>
-              </button>
-
-              <AnimatePresence>
-                {profileOpen && (
-                  <motion.div
-                    role="menu"
-                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.97 }}
-                    transition={{ duration: 0.16 }}
-                    className="absolute right-0 top-11 w-60 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-[#1B1F24]/95 backdrop-blur-xl shadow-xl p-2 z-50 space-y-1.5"
-                  >
-                    <div className="px-2.5 py-1.5 border-b border-neutral-100 dark:border-neutral-800">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#777F89]">
-                        Signed In Account
-                      </p>
-                      <p className="text-xs font-medium text-[#101214] dark:text-white truncate mt-0.5">
-                        {sessionUser.email}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      data-testid="client-sign-out-btn"
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
-                    >
-                      <LogOut className="w-3.5 h-3.5 shrink-0" />
-                      <span>Sign Out</span>
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-          )}
         </nav>
 
         {/* Zone 3: Primary CTA + Theme controls (after CTA) + mobile drawer toggle */}
@@ -334,22 +273,6 @@ export function SiteHeader({ currentPath, onNavigate }: SiteHeaderProps) {
               FAQ
             </a>
           </nav>
-
-          {isRegularClient && sessionUser && (
-            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-[#F8FAFC] dark:bg-[#20252B]">
-              <div className="flex items-center gap-2 min-w-0">
-                <User className="w-4 h-4 gm-accent-text shrink-0" />
-                <span className="text-xs font-medium truncate">{sessionUser.email}</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 dark:text-red-400 shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5" /> Sign Out
-              </button>
-            </div>
-          )}
 
           <a
             href="/start-project"

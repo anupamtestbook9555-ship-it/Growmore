@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig } from 'motion/react';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { SiteCatalogProvider, useSiteCatalog } from './context/SiteCatalogContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -31,7 +31,6 @@ function normalizePath(rawPath: string): string {
 
 function AppRouter() {
   const { siteSettings, divisions } = useSiteCatalog();
-  const { sessionUser, consumeRedirectNavigation } = useAuth();
   const [currentPath, setCurrentPath] = useState<string>(() =>
     normalizePath(window.location.pathname)
   );
@@ -64,12 +63,6 @@ function AppRouter() {
     setCurrentPath(nextPath);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
-
-  useEffect(() => {
-    if (sessionUser && consumeRedirectNavigation()) {
-      navigate(sessionUser.destination);
-    }
-  }, [sessionUser, consumeRedirectNavigation, navigate]);
 
   if (currentPath === '/admin/dashboard') {
     return <AdminDashboard onNavigate={navigate} />;
@@ -128,13 +121,7 @@ function AppRouter() {
       return <StartProjectPage onNavigate={navigate} />;
     }
     if (currentPath === '/login') {
-      return <AuthPages mode="login" onNavigate={navigate} />;
-    }
-    if (currentPath === '/register') {
-      return <AuthPages mode="register" onNavigate={navigate} />;
-    }
-    if (currentPath === '/forgot-password') {
-      return <AuthPages mode="forgot-password" onNavigate={navigate} />;
+      return <AuthPages onNavigate={navigate} />;
     }
 
     return (

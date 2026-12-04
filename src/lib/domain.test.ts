@@ -410,5 +410,116 @@ test('safeReadJsonResponse safely avoids SyntaxError when Vercel returns HTML fa
   assert.deepEqual(parsedJson, { isJson: true, data: { ok: true } });
 });
 
+import {
+  canRemoveAdmin,
+  mapLoginErrorMessage,
+  newAdminSchema,
+  resolveVerifiedAdminRole,
+} from './domain';
+
+test('mapLoginErrorMessage returns generic errors without exposing Firebase internals', () => {
+  const err1 = mapLoginErrorMessage({ code: 'auth/invalid-credential' });
+  const err2 = mapLoginErrorMessage({ code: 'auth/user-not-found' });
+  const err3 = mapLoginErrorMessage({ code: 'auth/unauthorized-domain' });
+  const err4 = mapLoginErrorMessage({ code: 'auth/unauthorized-admin' });
+
+  for (const msg of [err1, err2, err3, err4]) {
+    assert.equal(msg, 'Invalid email or password');
+    assert.equal(/firebase|auth\/|console\.firebase/i.test(msg), false);
+  }
+
+  assert.ok(mapLoginErrorMessage({ code: 'auth/too-many-requests' }).includes('Too many'));
+});
+
+test('canRemoveAdmin prevents deleting self or primary super admin', () => {
+  assert.equal(
+    canRemoveAdmin(
+      { uid: 'u1', email: 'anupamtestbook9555@gmail.com' },
+      { uid: 'u1', email: 'anupamtestbook9555@gmail.com' }
+    ),
+    false
+  );
+  assert.equal(
+    canRemoveAdmin(
+      { uid: 'u1', email: 'ANUPAMTESTBOOK9555@gmail.com' },
+      { uid: 'u2', email: 'ops@gmail.com' }
+    ),
+    false
+  );
+  assert.equal(
+    canRemoveAdmin(
+      { uid: 'u2', email: 'ops@gmail.com' },
+      { uid: 'u2', email: 'ops@gmail.com' }
+    ),
+    false
+  );
+  assert.equal(
+    canRemoveAdmin(
+      { uid: 'u3', email: 'teammate@gmail.com' },
+      { uid: 'u1', email: 'anupamtestbook9555@gmail.com' }
+    ),
+    true
+  );
+});
+
+test('resolveVerifiedAdminRole validates active admin records, unverified super admin, and blocks unauthorized accounts', () => {
+  assert.equal(
+    resolveVerifiedAdminRole({
+      email: 'newadmin@gmail.com',
+      emailVerified: false,
+      adminDoc: { role: 'ADMIN', status: 'active' },
+    }),
+    'ADMIN'
+  );
+  assert.equal(
+    resolveVerifiedAdminRole({
+      email: 'revoked@gmail.com',
+      emailVerified: true,
+      adminDoc: { role: 'ADMIN', status: 'suspended' },
+    }),
+    'CLIENT'
+  );
+  assert.equal(
+    resolveVerifiedAdminRole({
+      email: 'visitor@gmail.com',
+      emailVerified: true,
+      adminDoc: null,
+    }),
+    'CLIENT'
+  );
+  assert.equal(
+    resolveVerifiedAdminRole({
+      email: 'anupamtestbook9555@gmail.com',
+      emailVerified: false,
+      adminDoc: null,
+    }),
+    'SUPER_ADMIN'
+  );
+  assert.equal(
+    resolveVerifiedAdminRole({
+      email: 'anupamtestbook9555@gmail.com',
+      emailVerified: true,
+      adminDoc: null,
+    }),
+    'SUPER_ADMIN'
+  );
+});
+
+test('newAdminSchema validates admin email and minimum 6-character password', () => {
+  assert.equal(
+    newAdminSchema.safeParse({ email: 'bad-email', password: 'password123', role: 'ADMIN' }).success,
+    false
+  );
+  assert.equal(
+    newAdminSchema.safeParse({ email: 'admin2@gmail.com', password: '123', role: 'ADMIN' }).success,
+    false
+  );
+  assert.equal(
+    newAdminSchema.safeParse({ email: 'admin2@gmail.com', password: 'StrongPassword123', role: 'ADMIN' }).success,
+    true
+  );
+});
+
+
 
 

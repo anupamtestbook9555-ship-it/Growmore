@@ -83,5 +83,10 @@ test('Dirty Dozen Invariants are enforced in firestore.rules', () => {
   assert.match(rulesContent, /isValidPublicQuotationRequest\(incoming\(\)\)/);
   assert.match(rulesContent, /incoming\(\)\.status == 'new'/);
   assert.match(rulesContent, /match \/quotations\/\{quotationId\}[\s\S]*allow delete: if isValidId\(quotationId\) && isAdmin\(\);/);
+
+  // 17. Admins collection blocks self-deletion and protects primary super admin
+  assert.match(rulesContent, /match \/admins\/\{userId\}[\s\S]*userId != request\.auth\.uid/);
+  assert.match(rulesContent, /match \/admins\/\{userId\}[\s\S]*existing\(\)\.email\.lower\(\) != 'anupamtestbook9555@gmail\.com'/);
 });
+
 

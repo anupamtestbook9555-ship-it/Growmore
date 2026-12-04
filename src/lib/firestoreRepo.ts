@@ -218,8 +218,8 @@ export async function syncUserProfileToFirestore(params: {
     const existingSnap = await getDoc(userRef);
 
     if (!existingSnap.exists()) {
-      // Self-registration via Firestore rules requires role === 'CLIENT' unless admin
-      const safeRole: UserRole = params.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'CLIENT';
+      const safeRole: UserRole =
+        params.role === 'SUPER_ADMIN' || params.role === 'ADMIN' ? params.role : 'CLIENT';
       await setDoc(userRef, {
         uid: params.uid,
         displayName: params.displayName.slice(0, 120),
@@ -1097,4 +1097,92 @@ export async function deleteProjectWithSubdocs(projectId: string) {
     handleFirestoreError(err, OperationType.DELETE, `projects/${projectId}`);
   }
 }
+
+// ============================================================
+// Authorized Administrators Management (Cloud Synced)
+// ============================================================
+
+export interface AdminAccessRecord {
+  id: string;
+  uid: string;
+  email: string;
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'TEAM_MEMBER';
+  status: 'active' | 'suspended';
+  createdAt?: any;
+  updatedAt?: any;
+}
+
+export function subscribeAdmins(
+  onData: (admins: AdminAccessRecord[]) => void,
+  onError?: (err: Error) => void
+) {
+  return onSnapshot(
+    collection(db, 'admins'),
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as AdminAccessRecord)));
+    },
+    (err) => {
+      console.warn('Admins listener warning:', err?.message || err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function ensureBootstrappedAdminRecord(uid: string, email: string): Promise<void> {
+  const ref = doc(db, 'admins', uid);
+  const existingSnap = await getDoc(ref);
+  const cleanEmail = email.trim().toLowerCase().slice(0, 200);
+  if (existingSnap.exists()) {
+    const data = existingSnap.data();
+    if (data?.status !== 'active' || data?.role !== 'SUPER_ADMIN') {
+      await updateDoc(ref, {
+        email: cleanEmail,
+        role: 'SUPER_ADMIN',
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return;
+  }
+  await setDoc(ref, {
+    uid,
+    email: cleanEmail,
+    role: 'SUPER_ADMIN',
+    status: 'active',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function upsertAdminRecord(params: {
+  uid: string;
+  email: string;
+  role: 'SUPER_ADMIN' | 'ADMIN' | 'TEAM_MEMBER';
+}): Promise<void> {
+  const ref = doc(db, 'admins', params.uid);
+  const existingSnap = await getDoc(ref);
+  const cleanEmail = params.email.trim().toLowerCase().slice(0, 200);
+  if (existingSnap.exists()) {
+    await updateDoc(ref, {
+      email: cleanEmail,
+      role: params.role,
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(ref, {
+      uid: params.uid,
+      email: cleanEmail,
+      role: params.role,
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+}
+
+export async function deleteAdminRecord(uid: string): Promise<void> {
+  await deleteDoc(doc(db, 'admins', uid));
+}
+
 

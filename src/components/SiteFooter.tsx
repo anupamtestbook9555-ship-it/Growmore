@@ -131,7 +131,7 @@ export function SiteFooter({ onNavigate }: SiteFooterProps) {
               </li>
               <li>
                 <a href="/login" onClick={(e) => link(e, '/login')} className="hover:text-[#101214] dark:hover:text-white transition-colors">
-                  Account Login
+                  Admin Login
                 </a>
               </li>
               <li>

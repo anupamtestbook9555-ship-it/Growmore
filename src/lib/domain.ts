@@ -710,3 +710,109 @@ export async function safeReadJsonResponse<T = any>(
     return { isJson: false, data: null };
   }
 }
+
+export const SUPER_ADMIN_EMAIL = 'anupamtestbook9555@gmail.com';
+
+export const newAdminSchema = z.object({
+  email: z.string().trim().email('Please enter a valid admin email address.').max(200),
+  password: z
+    .string()
+    .min(6, 'Password must be at least 6 characters long.')
+    .max(128, 'Password must be 128 characters or fewer.'),
+  role: z.enum(['ADMIN', 'SUPER_ADMIN']).default('ADMIN'),
+});
+
+export function mapLoginErrorMessage(error: unknown): string {
+  const rawCode =
+    typeof error === 'object' && error !== null && 'code' in error && typeof (error as any).code === 'string'
+      ? (error as any).code.trim().toLowerCase()
+      : '';
+  const rawMsg =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as any).message)
+      : String(error || '');
+
+  const code =
+    rawCode ||
+    rawMsg.match(/\(?(auth\/[a-z0-9-]+)\)?/i)?.[1]?.toLowerCase() ||
+    '';
+
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/invalid-email' ||
+    code === 'auth/user-disabled' ||
+    code === 'auth/unauthorized-admin'
+  ) {
+    return 'Invalid email or password';
+  }
+
+  if (code === 'auth/weak-password') {
+    return 'Password must be at least 6 characters long.';
+  }
+
+  if (code === 'auth/too-many-requests') {
+    return 'Too many failed sign-in attempts. Please wait a moment and try again.';
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return 'Network connection error. Please check your connection and try again.';
+  }
+
+  return 'Invalid email or password';
+}
+
+export function canRemoveAdmin(
+  target: { uid: string; email: string },
+  currentUser: { uid: string; email: string },
+  primarySuperAdminEmail = SUPER_ADMIN_EMAIL
+): boolean {
+  if (!target.uid || !currentUser.uid) return false;
+  if (target.uid === currentUser.uid) return false;
+  const targetEmail = normalizeEmail(target.email || '');
+  const currentEmail = normalizeEmail(currentUser.email || '');
+  const superEmail = normalizeEmail(primarySuperAdminEmail);
+  if (targetEmail && currentEmail && targetEmail === currentEmail) return false;
+  if (targetEmail && superEmail && targetEmail === superEmail) return false;
+  return true;
+}
+
+export function resolveVerifiedAdminRole(params: {
+  email?: string | null;
+  emailVerified: boolean;
+  adminDoc?: { role?: string; status?: string } | null;
+  allowlistEmails?: string[];
+  superAdminEmail?: string;
+}): UserRole {
+  const cleanEmail = normalizeEmail(params.email || '');
+  const cleanSuper = normalizeEmail(params.superAdminEmail || SUPER_ADMIN_EMAIL);
+
+  if (cleanEmail && cleanSuper && cleanEmail === cleanSuper) {
+    return 'SUPER_ADMIN';
+  }
+
+  if (params.adminDoc) {
+    if (
+      params.adminDoc.status === 'active' &&
+      (params.adminDoc.role === 'SUPER_ADMIN' ||
+        params.adminDoc.role === 'ADMIN' ||
+        params.adminDoc.role === 'TEAM_MEMBER')
+    ) {
+      return params.adminDoc.role;
+    }
+    return 'CLIENT';
+  }
+
+  if (cleanEmail && Array.isArray(params.allowlistEmails)) {
+    const normalizedAllowlist = params.allowlistEmails.map(normalizeEmail).filter(Boolean);
+    if (normalizedAllowlist.includes(cleanEmail)) {
+      return 'ADMIN';
+    }
+  }
+
+  return 'CLIENT';
+}
+

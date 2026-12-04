@@ -29,7 +29,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedSuperAdmin() {
-      return isVerified()
+      return isSignedIn()
         && ('email' in request.auth.token)
         && request.auth.token.email is string
         && request.auth.token.email.lower() == 'anupamtestbook9555@gmail.com';
@@ -42,14 +42,14 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrappedSuperAdmin()
-        || (isVerified()
+        || (isSignedIn()
           && isAdminRecordActive(request.auth.uid)
           && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN']);
     }
 
     function isTeamMember() {
       return isAdmin()
-        || (isVerified()
+        || (isSignedIn()
           && isAdminRecordActive(request.auth.uid)
           && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'TEAM_MEMBER');
     }
@@ -528,10 +528,25 @@ service cloud.firestore {
 
     // 1. Admins Allowlist
     match /admins/{userId} {
-      allow get: if isValidId(userId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
       allow list: if isAdmin();
-      allow create, update: if isValidId(userId) && isValidAdminAccess(incoming()) && isBootstrappedSuperAdmin();
-      allow delete: if isValidId(userId) && isBootstrappedSuperAdmin();
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminAccess(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminAccess(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && !(existing().email.lower() == 'anupamtestbook9555@gmail.com' && incoming().status != 'active');
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && existing().email.lower() != 'anupamtestbook9555@gmail.com'
+        && userId != request.auth.uid;
     }
 
     // 2. Users Public Profile + Isolated Private PII
@@ -539,7 +554,7 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
       allow list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(userId)
-        && isVerified()
+        && (isAdmin() || isVerified())
         && isValidUserPublic(incoming())
         && incoming().uid == userId
         && incoming().createdAt == request.time
@@ -549,7 +564,7 @@ service cloud.firestore {
           || (request.auth.uid == userId && incoming().role == 'CLIENT' && incoming().status == 'active')
         );
       allow update: if isValidId(userId)
-        && isVerified()
+        && (isAdmin() || isVerified())
         && isValidUserPublic(incoming())
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
@@ -566,7 +581,7 @@ service cloud.firestore {
       match /private/info {
         allow get: if isValidId(userId) && (isAdmin() || (isVerified() && request.auth.uid == userId));
         allow create, update: if isValidId(userId)
-          && isVerified()
+          && (isAdmin() || isVerified())
           && isValidUserPrivate(incoming())
           && incoming().uid == userId
           && incoming().updatedAt == request.time
@@ -580,7 +595,7 @@ service cloud.firestore {
       allow get: if isValidId(leadId) && isAdmin();
       allow list: if isAdmin();
       allow create: if isValidId(leadId)
-        && isVerified()
+        && (isAdmin() || isVerified())
         && isValidLead(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -647,7 +662,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/projects/$(projectId));
         allow update: if isValidId(projectId) && isValidId(approvalId)
-          && isVerified()
+          && (isAdmin() || isVerified())
           && isValidApproval(incoming())
           && incoming().projectId == existing().projectId
           && incoming().clientId == existing().clientId
@@ -676,7 +691,7 @@ service cloud.firestore {
         allow list: if isTeamMember()
           || (isVerified() && resource.data.visibility == 'client' && resource.data.projectId == projectId && resource.data.clientId == request.auth.uid);
         allow create: if isValidId(projectId) && isValidId(messageId)
-          && isVerified()
+          && (isAdmin() || isVerified())
           && isValidProjectMessage(incoming())
           && incoming().projectId == projectId
           && incoming().clientId == parentProjectForMsg().clientId
@@ -707,7 +722,7 @@ service cloud.firestore {
             && (!('assignedTo' in incoming()) || incoming().assignedTo == ''))
         );
       allow update: if isValidId(quotationId)
-        && isVerified()
+        && (isAdmin() || isVerified())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
@@ -792,7 +807,7 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
       allow create: if isValidId(logId)
-        && isVerified()
+        && (isAdmin() || isVerified())
         && isValidAuditLog(incoming())
         && incoming().createdAt == request.time;
       allow update, delete: if false;

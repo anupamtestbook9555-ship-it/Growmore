@@ -292,7 +292,12 @@ async function verifyFirebaseToken(token: string): Promise<VerifiedAuthUser> {
     throw new Error('Token missing subject or email');
   }
 
-  const role = resolveRoleFromAllowlist(email, emailVerified, getAdminAllowlist(), SUPER_ADMIN_EMAIL);
+  const role = resolveRoleFromAllowlist(
+    email,
+    emailVerified || email === normalizeEmail(SUPER_ADMIN_EMAIL),
+    getAdminAllowlist(),
+    SUPER_ADMIN_EMAIL
+  );
   return { uid, email, emailVerified, name, role };
 }
 
